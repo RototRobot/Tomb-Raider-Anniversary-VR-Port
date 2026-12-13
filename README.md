@@ -58,7 +58,7 @@ from just behind her shoulder.
 ## Requirements
 
 - **Tomb Raider: Anniversary** for PC: the Steam or the GOG release
-- A PC VR headset with two tracked motion controllers
+- A PC VR headset
 - An **OpenXR runtime** that runs 32-bit games (SteamVR's does), or **SteamVR**
   for the OpenVR fallback (SteamVR 2.12 or newer)
 - A GPU with Vulkan support (DXVK translates the game's Direct3D 9 to Vulkan)
@@ -103,7 +103,6 @@ place under both. The main menu shows the version and the runtime in use.
   wrist.
 - **Ladder directions follow Lara**: pushing the stick left or right on a
   ladder jumps off to her left or right, wherever you are looking.
-- **One easter egg** for anyone who knows how a gunslinger holds a revolver.
 
 ### Rendering
 
@@ -672,9 +671,3 @@ game data, and needs a legitimate copy of the game.
 >   before it.
 
 Any mistakes in this mod are my own, not theirs.
-
-
-## In Loving Memory
-Sophie 2010-2026
-
-<img width="1024" height="768" alt="image0" src="https://github.com/user-attachments/assets/b4979262-379b-4c29-a9ed-5284aac9dfd9" />
