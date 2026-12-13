@@ -1,0 +1,343 @@
+================================================================
+  Tomb Raider: Anniversary  --  VR mod          VERSION 0.0.9 BETA
+================================================================
+
+Please report anything that goes wrong (see REPORTING PROBLEMS at the end)
+-- the logs make most problems fixable without needing your PC.
+
+WHAT YOU NEED
+-------------
+  * Tomb Raider: Anniversary for PC -- the Steam or the GOG release
+  * A PC VR headset with tracked controllers, and SteamVR (or another
+    OpenXR runtime that runs 32-bit games)
+    (developed with SteamVR's OpenXR runtime and Oculus Touch-style
+    controllers; Oculus Touch, Index and WMR bindings included)
+
+The original game files are not modified. The mod adds files beside tra.exe,
+and its launcher writes a separate patched copy named tra_vr.exe.
+
+
+THIS BETA
+---------
+This is the first release of the Anniversary port of the Tomb Raider:
+Legend VR mod. Everything from the Legend mod comes across -- stereo 3D,
+head tracking, the third-person cameras (classic, shoulder, board), god
+mode, theatre mode, body physics, the settings panel, first person with
+your own hands -- plus, new in Anniversary:
+
+  * Physical ladder climbing: grab a rung (your hand snaps to it) and pull
+    yourself up or down; lean in, out and to the sides. Let go mid-pull and
+    Lara finishes the climb to where you are. ([controls] ladder_climb =
+    stroke brings back the gesture climb.)
+  * Physical ledge climbing: pull along a ledge to shimmy, pull down with
+    both hands to climb up (ledge_climb).
+  * Levers and wall buttons worked by hand.
+  * A 3D medipack in its pouch.
+  * The .50 cals and the Uzis drawn from the hip holsters too; each hip
+    can draw its own pistol, and one drawn pistol fires from your hand.
+    Reaching over a shoulder draws the shotgun.
+  * Arms that reach: her arms lengthen at the shoulder and elbow, not the
+    wrist, and turning your hand twists her forearm.
+  * On a ladder, stick left / right jumps off to Lara's left / right.
+  * And one easter egg for gunslingers.
+
+It is a beta: please report anything that goes wrong.
+
+
+------------------------------------------------------------
+1. PREPARE THE GAME
+------------------------------------------------------------
+Run Tomb Raider: Anniversary normally once, reach the main menu, then quit.
+
+Open the game's Setup dialog (Advanced) and turn OFF:
+
+    Use 2.0 Shader Features     (not supported in VR yet)
+    Use 3.0 Shader Features     (the same)
+
+The mod sets three other options itself at every start, whatever the Setup
+dialog says (travr.ini, [vr]):
+
+    depth_of_field = off        blurs the distance in VR
+    fullscreen_effects = off    flat-screen glow that smears the two eyes
+    fsaa = on                   anti-aliasing, its strength capped by msaa
+
+Set any of them to "game" to keep the Setup dialog's choice instead.
+
+Black scene in the headset? Reopen the game's Setup dialog and check that
+both shader options are OFF.
+
+
+------------------------------------------------------------
+2. INSTALL
+------------------------------------------------------------
+Copy everything inside
+
+    Main - Copy these into the base game folder
+
+into the folder containing tra.exe. Steam's default is:
+
+    C:\Program Files (x86)\Steam\steamapps\common\Tomb Raider Anniversary
+
+GOG RELEASE: GOG ships its own d3d9.dll (a compatibility wrapper,
+dxwrapper) in the game folder. Rename it first, for example to
+d3d9.dll.gog-dxwrapper, then copy the mod's files in. Rename it back to
+uninstall.
+
+Any other d3d9.dll in the folder belongs to another graphics mod; move it
+aside -- two D3D9 mods cannot load under the same filename.
+
+
+------------------------------------------------------------
+3. HOW TO START
+------------------------------------------------------------
+STEAM: right-click the game > Properties > Launch Options and enter
+
+    "C:\Program Files (x86)\Steam\steamapps\common\Tomb Raider Anniversary\travr_launcher.exe" %command%
+
+(adjust the path if the game is elsewhere), then start SteamVR or your
+headset's PC app and launch the game from Steam as usual.
+
+GOG: start SteamVR or your headset's PC app, then run travr_launcher.exe from
+the game folder (make a shortcut to it if you like).
+
+Meta Quest: with Virtual Desktop, Virtual Desktop sets its OpenXR runtime
+active for 32-bit games itself. Connect the headset to the PC with Virtual
+Desktop, then launch the game from Steam. With Quest Link / Air Link the
+game uses Meta's OpenXR runtime.
+
+The launcher makes tra_vr.exe, a large-address-aware copy of the game: this
+2007 32-bit game otherwise runs out of memory at headset resolution.
+
+On first start the mod writes travr.ini (your settings) and travr.log beside
+the game. Settings are read at start-up: quit the game, edit, start again.
+
+
+------------------------------------------------------------
+4. MODES -- THIRD PERSON BY DEFAULT, FIRST PERSON OPTIONAL
+------------------------------------------------------------
+A fresh install plays in THIRD PERSON with the "controller" control scheme
+(the sticks do the camera work, see VR CONTROLLERS below), hands on your
+controllers, and the radial gear menu (hold the left stick in, push towards
+an item). Hold the right stick for 0.4 s to step through the camera styles
+-- classic, shoulder, board -- and first person. For the game's plain button
+layout instead, set hands_on_controllers = 0 and gesture_controls = 0.
+
+FIRST PERSON (recommended for testers once you are settled):
+open travr.ini and set
+
+    [vr]
+    first_person = 1
+
+  first_person only picks the view you start in: hold the right stick (or
+  press \ on the keyboard) to switch between first and third person at any
+  time in gameplay.
+
+You then see through Lara's eyes with your own tracked hands:
+  * Pistols: reach to a hip and lift to draw; hold the gun back at the hip to
+    holster. Reach over a shoulder and grip to swap to the long gun.
+  * Gear: the grapple hangs on your belt; medipacks sit in a pouch, shown
+    as a model while you carry any. Bring a medipack to your mouth to use
+    it.
+  * Climbing: grip a ladder rung or a ledge and pull yourself along it (see
+    THIS BETA above); grip poles and swing bars with your hands. One-hand
+    catches: grab the hold (or set auto_secure_catch = bars or all to have
+    them secured for you).
+  * Levers and buttons: grab a lever's handle and pull, or push a wall
+    button with your finger.
+  * Crouch for real to crouch. Jumping off a pole goes where you look.
+  * Hand Calibration and VR Holster Setup: settings panel > Controls, the
+    buttons at the top.
+      Holster setup places the pistol holsters, the grapple and the
+      medipack pouch where they suit your body.
+      Hand calibration, step 1: Lara's hands are held out in front of you.
+        Move each controller to where it should sit in that hand and
+        squeeze its grip to lock it; locking both saves.
+      Step 2, pistol aim (first person): point your pistol at the target
+        ahead the way you would aim it and pull that trigger.
+      A skips a step and keeps what you had.
+      Do this first if her hands or your aim do not line up.
+
+Other camera options (third person):
+    third_person_mode = classic | shoulder | board | all
+  (all: the right-stick long press cycles classic, shoulder, board and
+  first person in turn)
+  board = Lara a few inches tall on a tabletop world; with board_god_hand = 1
+  you can pick her up, stand her on your palm and flick her over (hold Y).
+
+Body:  first_person_body = full is the default (her whole body, head
+removed); set first_person_body = hands to draw only her hands.
+
+Third person extras: turn your off hand palm up for three sliders -- the
+size of the world, the camera nearer or farther, and the camera left or
+right of Lara. Touch a knob with your other palm or index finger, grip and
+slide. Each camera style keeps its own; a notch marks each default. Walking
+beside a wall with nothing drawn, Lara runs her hand along it (wall_touch).
+
+SETTINGS PANEL: hold both sticks in for 0.6 s (Oculus Touch: hold the left
+menu button), or press Insert on the keyboard. Cameras, picture, body
+physics, god mode, theatre, diorama and controls are all there.
+
+
+------------------------------------------------------------
+VR CONTROLLERS (default "interaction" scheme)
+------------------------------------------------------------
+    Left stick                 move
+    Left stick click           gear menu: push the stick towards an item --
+                               up medipack, down switch weapon
+                               (in menus: back)
+    Left stick double click    recentre the view
+    Left stick long press      pause (Esc)
+                               (Oculus Touch: the left menu button)
+    Both sticks held in        settings panel
+                               (Oculus Touch: hold the left menu button)
+    Right stick                turn
+    Right stick click          switch weapons
+    Right stick long press     switch view: classic, shoulder, board, first
+                               person
+    Left trigger               action / interact / pull grapple
+    Right trigger              fire; select in menus
+    Left grip                  throw grapple
+    Right grip                 combat lock-on
+    A                          jump / surface; select in menus
+    B                          dive / crouch / roll; back in menus
+    X                          accurate aim
+    Y                          board view: hold to flick Lara over
+
+Anniversary has no grenades, flares, binoculars, personal light or PDA, so
+the buttons the Legend layout gives those do nothing here.
+
+First person replaces the grips, X and Y with hand gestures (see above).
+
+Settings panel > Controls > Button layout shows the live layout for the
+view you pick, and follows your control settings. Two other schemes are in
+Controls (control_scheme in travr.ini):
+  * controller: the sticks do everything. Right stick click recentres, a
+    hold (0.4 s) switches view, up/down zooms; click and push sets the seat
+    height (shoulder, board) or the world scale (board). Left stick double
+    click recentres and a hold opens the gear menu.
+  * alternate (Underworld VR style): left trigger locks on, right grip
+    interacts, X recentres, right stick click is
+    accurate aim, both stick clicks recentre.
+
+A long press is 0.65 seconds. VR CONTROLLER BINDINGS.txt has the
+per-headset details. Under OpenVR, if SteamVR keeps an old custom binding,
+open SteamVR > Settings > Controllers > Manage Controller Bindings and pick
+the supplied one. Under OpenXR the bindings are built into the mod.
+
+Keyboard: F1 resets and recentres the view. The game's own keys still work.
+
+
+------------------------------------------------------------
+PERFORMANCE
+------------------------------------------------------------
+Aim for a steady frame rate rather than the highest resolution:
+
+  * SteamVR > Settings > Video > per-application resolution for the game.
+    Restart the game after changing it. 100% first; 80% if it struggles.
+  * If 90 fps is out of reach, SteamVR's per-application throttling at a
+    fixed half rate with Motion Smoothing usually feels smoother than a
+    frame rate that keeps jumping.
+  * travr.ini, [vr]:
+      msaa = 4                       anti-aliasing strength: 0 (off), 2, 4, 8
+      fsaa = off                     anti-aliasing off altogether
+      first_person_object_culling = frustum   (open = draw everything)
+      terrain_culling = frustum                (open = draw every terrain strip)
+    The "open" settings exist only in case something visibly pops in or
+    vanishes; they cost a lot of CPU. In game, F2 switches object culling and
+    Shift+F2 terrain culling for a quick comparison.
+  * Turning off Water Effects, Reflections and Shadows in the Setup dialog
+    gives a little more headroom on slower PCs.
+
+The mod writes a "perf:" line to travr.log every 5 seconds. If an area runs
+badly, mention roughly where and when -- the log says why.
+
+
+------------------------------------------------------------
+SETTINGS WORTH KNOWING (travr.ini)
+------------------------------------------------------------
+Every setting has a short explanation in the file itself. Missing settings
+are added on start-up; values you chose are never replaced.
+
+  [vr]  vr_runtime              auto / openxr / openvr
+        first_person, first_person_tracked_hands
+        first_person_body       full / hands
+        third_person_mode       classic / shoulder / board / all
+        comfort_vignette        off / jumps / full (darkens the view edge)
+        physical_crouch         crouch for real to crouch
+        auto_secure_catch       off / bars / all: one-hand catches secure
+                                themselves on swing bars, or everywhere
+        first_person_no_spread  shots go exactly where the gun points
+        ui_scale, hud_scale     sizes of menus and HUD
+        hud_follow_degrees      the HUD stays put until you look this far
+                                away (0 = use hud_follow)
+        hud_lock_height, hud_height_degrees   the HUD at a fixed height
+        recenter_behind_lara    a recentre swings the camera behind her
+        cutscene_mode           normal / theatre (gameplay_theatre = 1 too)
+        stereo_dxvk, xr_async_end    the two speed-ups (1 = on; restart)
+        water_reflection, water_effects, water_waves   water, per eye
+        roomscale               walk in your room (first person)
+        finger_tracking         Lara's fingers follow yours (Quest, Index)
+        first_person_hardcore   the view turns with Lara through flips
+        wall_touch              third person: her hand along walls
+        body_rear, body_push    third person / god mode body physics
+        picture_brightness, picture_contrast    the headset image
+        depth_of_field, fullscreen_effects, fsaa     off / on / game
+        underwater_tint         0 (off) to 1: an aqua tint under water
+        sharpening              0 (off) to 1
+  [controls]
+        control_scheme          interaction / controller / alternate
+        hands_on_controllers    Lara's hands follow your controllers
+        gesture_controls        first-person holsters, belt, hand climbing
+        ladder_climb, ledge_climb    physics / stroke
+        first_person_arm_stretch     1 (off) to 2; 1.5 by default
+        left_handed             swap the main hand
+        pistol_mode             akimbo / single
+        aim_mode                hand / hands / hands_head
+        turn_mode               smooth / snap  (snap_turn_degrees)
+        hand_collision          hands stop at walls and floors
+        gear_menu               cross / radial (third person)
+
+To start over with all defaults, rename travr.ini and start the game once.
+
+
+------------------------------------------------------------
+KNOWN LIMITATIONS
+------------------------------------------------------------
+  * The Setup dialog's 2.0 / 3.0 shader options are not supported. Keep
+    them off.
+  * The game's Fullscreen Effects and Depth of Field are forced off, so its
+    own underwater colouring is missing (underwater_tint adds a simple one).
+  * Graphics options can only be changed in the Setup dialog (or with the
+    travr.ini settings above): during a level the in-game Display menu is
+    the VR Settings menu instead.
+  * Cinematics play in third person on a world-locked view; with
+    cutscene_mode = theatre they play in a theatre window instead.
+  * Some original wet-rock "sheen" decals flicker by view angle -- the flat
+    game does the same.
+
+
+------------------------------------------------------------
+REPORTING PROBLEMS
+------------------------------------------------------------
+Please describe what happened and roughly when, and send these files from the
+game folder (whichever exist):
+
+    travr.log            this session
+    travr.log.prev       the session before (kept when you relaunch)
+    travr_crash.dmp      written if the game crashes (and .prev)
+    tra_vr_d3d9.log      the graphics backend log
+
+A screenshot from the SteamVR mirror helps with anything visual.
+
+
+------------------------------------------------------------
+UNINSTALL
+------------------------------------------------------------
+Clear the Steam launch option (Steam) and remove these files from the game
+folder; GOG: rename d3d9.dll.gog-dxwrapper back to d3d9.dll.
+
+    d3d9.dll   d3d9_dxvk.dll   openxr_loader.dll   openvr_api.dll
+    travr_launcher.exe
+    travr_actions.json   bindings_*.json
+    travr.ini   travr.log*   travr_crash.dmp*   tra_vr.exe
+    travr_launcher.log   tra_vr_d3d9.log

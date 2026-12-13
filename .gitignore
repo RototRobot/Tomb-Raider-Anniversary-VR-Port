@@ -1,0 +1,39 @@
+# Build output
+/build/
+/dist/
+/dxvk-trlvr/build-win32/
+*.obj
+*.pdb
+*.ilk
+*.exp
+
+# Developer notes and research -- not needed to build or use the mod
+/HANDOVER.md
+/FINDINGS.md
+/HAND_TUNING.md
+/CONTROLS_IMMERSIVE.md
+/research/
+/.research-deps/
+/PHYSICAL_INTERACTIONS.md
+
+# Runtime output from test runs
+*.log
+*.dmp
+*.prev
+travr.ini
+
+# Tooling caches
+__pycache__/
+*.pyc
+.vs/
+.vscode/
+
+# Unrelated HD-mods tooling (own pipeline, built binaries)
+/tools/
+
+# Anniversary research: the unpacked game image (game code) -- never commit or ship
+travr_image*.bin
+
+# Release zips and local backups
+*.zip
+/backups/
