@@ -213,6 +213,7 @@ namespace trlvr
     // Physical ledge hanging: true while it drives Lara on a ledge;
     // *lateral = +1 shimmy right, -1 left; *up = climb up.
     bool camera_first_person_ledge_drive(int* lateral, bool* up);
+    bool camera_first_person_ledge_fast();
     // Swimming with the first-person eye under the water surface.
     bool camera_first_person_eye_underwater(float* depth_metres);
     // The costliest DRAW_DrawInstance instances since the last call (perf

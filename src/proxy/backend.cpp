@@ -129,17 +129,7 @@ namespace trlvr
             wchar_t v[8]{};
             return GetEnvironmentVariableW(L"TRLVR_VANILLA", v, 8) != 0 && v[0] == L'1';
         }();
-        return on || research_mode();
-    }
-
-    bool research_mode()
-    {
-        static const bool on = [] {
-            wchar_t path[MAX_PATH]{};
-            swprintf_s(path, L"%stravr.ini", exe_dir());
-            return GetPrivateProfileIntW(L"developer", L"research_mode", 0,
-                                         path) != 0;
-        }();
         return on;
     }
+
 }

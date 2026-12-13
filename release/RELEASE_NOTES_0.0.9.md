@@ -12,7 +12,7 @@ Much of the Legend mod this builds on comes from **Mr Kaizer**: OpenXR support, 
 
 ### Physical climbing
 - **Ladders**: grab a rung (your hand snaps to it) and pull yourself up or down, Boneworks / Vertigo style. Lara's body follows your pull, and you can lean in, out and to the sides. Let go mid-pull and she finishes the climb to where you are. `[controls] ladder_climb = stroke` brings back the gesture climb.
-- **Ledges**: pull along a ledge to shimmy, and pull down with both hands to climb up. `ledge_climb = stroke` for the gesture climb.
+- **Ledges**: hang from your hands and pull along the ledge to shimmy, hand over hand, on braced and free-hanging stretches alike. Lara follows the way you pull (fast-shimmying to catch up if you get well ahead), the view holds steady while one hand reaches for the next hold, and a deliberate pull down with both hands climbs up. `ledge_climb = stroke` for the gesture climb.
 - On a ladder, stick left / right jumps off to Lara's left / right, wherever you look.
 
 ### Hands-on interactions
@@ -29,6 +29,7 @@ Much of the Legend mod this builds on comes from **Mr Kaizer**: OpenXR support, 
 ### First-person body
 - **Arms that reach**: past Lara's arm length, her shoulder reaches a little and both arm bones lengthen evenly (`first_person_arm_stretch`, 1.5 by default), instead of the hand coming away at the wrist.
 - **Forearm twist**: turning your hand twists her forearm, not just the wrist joint.
+- **Walking backwards** no longer swings the view round as Lara turns to face the way she walks.
 
 ### Picture
 - Optional **sharpening** (`sharpening`) and an optional **underwater tint** (`underwater_tint`), since the game's own underwater colouring needs the Fullscreen Effects the mod turns off.

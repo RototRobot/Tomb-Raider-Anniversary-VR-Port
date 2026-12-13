@@ -4343,8 +4343,10 @@ namespace trlvr
             *far_z = g_hand_far;
         *scale = tune_world_scale() * tune_move_scale();
         static float reported_far = 0.0f;
-        if (*far_z != reported_far)
+        static unsigned far_reports = 0;
+        if (*far_z != reported_far && far_reports < 5)
         {
+            ++far_reports;
             reported_far = *far_z;
             log("pouch: depth range near %.1f far %.1f (scene far %.1f, "
                 "hands far %.1f), %.1f units per metre", *near_z, *far_z,

@@ -764,10 +764,17 @@ namespace trlvr
         bool g_ledge_drive = false;
         int g_ledge_drive_lateral = 0;   // +1 right, -1 left
         bool g_ledge_drive_up = false;
+        bool g_ledge_drive_fast = false; // far behind: retail fast shimmy
+        // The current stroke's direction along the ledge (+1 right): the
+        // view's motion since the driving grip took over (2026-12-13).
+        int g_ledge_stroke_dir = 0;
+        float g_ledge_stroke_start[3]{};
         float g_ladder_offset[2] = { 0.0f, 0.0f };  // horizontal (x, y)
         int g_ladder_key_dir = 0;
         bool g_ladder_drive = false;
         void ladder_view_apply(float* eye);
+        void* lara_current_keylist(void* lara);
+        int lara_anim_index_of(void* lara, void* keylist);
         bool g_camera_head_initialized = false;
         struct GrabZoneDebug
         {
@@ -2186,38 +2193,6 @@ namespace trlvr
                     fabsf(s.circle_omega) > 3.14159265f)
                     s.circled = 0.0f;
                 s.circled += d;
-            }
-            // Evidence, once a second while the hand moves: its speed in
-            // the palm plane and out of it, and how far it has circled.
-            {
-                static float sum_speed[2]{}, sum_out[2]{}, peak[2]{};
-                static float window[2]{};
-                const float out = fabsf(s.vel[0] * n[0] + s.vel[1] * n[1] +
-                                        s.vel[2] * n[2]);
-                sum_speed[hand] += speed * dt;
-                sum_out[hand] += out * dt;
-                if (speed > peak[hand])
-                    peak[hand] = speed;
-                window[hand] += dt;
-                if (window[hand] >= 1.0f)
-                {
-                    static unsigned reports = 0;
-                    if (peak[hand] > 0.3f && reports < 60)
-                    {
-                        ++reports;
-                        log("twirl: %s hand -- palm-plane speed %.2f m/s "
-                            "(peak %.2f), across the palm %.2f m/s, circled "
-                            "%+.0f deg, rate %+.2f turns/s%s",
-                            left ? "left" : "right",
-                            sum_speed[hand] / window[hand], peak[hand],
-                            sum_out[hand] / window[hand],
-                            s.circled * 57.29578f,
-                            s.circle_omega / two_pi,
-                            s.spinning ? " [spinning]" : "");
-                    }
-                    sum_speed[hand] = sum_out[hand] = peak[hand] = 0.0f;
-                    window[hand] = 0.0f;
-                }
             }
             s.last_dir = dir;
             s.have_dir = speed > 0.1f;
@@ -3787,6 +3762,70 @@ namespace trlvr
                 for (int row = 0; row < 3; ++row)
                     filtered[column] += local_eye[row] *
                                         root_to_world.m[row][column];
+            }
+            // Walking backwards (Legend user test 2026-12-13: the view
+            // lurched): retail turns her round to face the way she walks,
+            // and the eye anchor (~0.45 m ahead of her root, in her frame)
+            // swung round with her. While the stick points back, and until
+            // she faces the held way again (or 1.2 s after), the anchor
+            // keeps its heading from before; then it eases back (0.15 s).
+            if (traversal == TraversalGround)
+            {
+                static bool hold = false;
+                static float held_yaw = 0.0f, applied = 0.0f;
+                static DWORD released_at = 0;
+                static LARGE_INTEGER last{}, freq{};
+                LARGE_INTEGER t{};
+                QueryPerformanceCounter(&t);
+                if (!freq.QuadPart)
+                    QueryPerformanceFrequency(&freq);
+                float dt = last.QuadPart
+                    ? float(t.QuadPart - last.QuadPart) / float(freq.QuadPart)
+                    : 0.0f;
+                last = t;
+                dt = fminf(fmaxf(dt, 0.0f), 0.1f);
+                const float root_yaw = atan2f(root_to_world.m[0][1],
+                                              root_to_world.m[0][0]);
+                float right = 0.0f, forward = 0.0f;
+                const bool back = vr_input_first_person_stick(&right,
+                                                              &forward) &&
+                                  forward < -0.3f;
+                const DWORD now = GetTickCount();
+                if (back)
+                {
+                    if (!hold)
+                    {
+                        hold = true;
+                        held_yaw = wrap_pi(root_yaw + applied);
+                        static unsigned reports = 0;
+                        if (reports++ < 10)
+                            log("first-person: walking back -- the eye "
+                                "keeps its heading while she turns round");
+                    }
+                    released_at = 0;
+                }
+                else if (hold)
+                {
+                    if (!released_at)
+                        released_at = now;
+                    if (fabsf(wrap_pi(held_yaw - root_yaw)) < 0.35f ||
+                        now - released_at > 1200)
+                        hold = false;
+                }
+                if (hold && std::isfinite(root_yaw))
+                    applied = wrap_pi(held_yaw - root_yaw);
+                else
+                    applied *= expf(-dt / 0.15f);
+                if (!std::isfinite(applied))
+                    applied = 0.0f;
+                if (fabsf(applied) > 1.0e-4f)
+                {
+                    const float c = cosf(applied), s = sinf(applied);
+                    const float x = filtered[0] - root_to_world.m[3][0];
+                    const float y = filtered[1] - root_to_world.m[3][1];
+                    filtered[0] = root_to_world.m[3][0] + x * c - y * s;
+                    filtered[1] = root_to_world.m[3][1] + x * s + y * c;
+                }
             }
             if (traversal != TraversalGround)
             {
@@ -6651,6 +6690,17 @@ namespace trlvr
                             grip.snap[k] += d[k];
                             d[k] = 0.0f;
                         }
+                        memcpy(g_ledge_stroke_start, virt,
+                               sizeof(g_ledge_stroke_start));
+                    }
+                    // One hand on a ledge: the view keeps its height (user
+                    // 2026-12-13, Legend: "extra head bob" -- each stroke's
+                    // arm arc lifted and dropped the view). Height moves
+                    // only with both hands, as in the pull-up.
+                    if (ledge && !both_hands)
+                    {
+                        grip.snap[2] += d[2];
+                        d[2] = 0.0f;
                     }
                     // Called again before the camera took the last result
                     // (same camera position): redo from the same base
@@ -6731,8 +6781,9 @@ namespace trlvr
             // out of the rungs).
             // A ledge: up 0.35 m with both hands (the climb starts at
             // 0.22), 0.20 with one; down 0.30 m; sideways 0.5 m.
-            const float up_limit = (ledge ? (both_hands ? 0.35f : 0.20f)
-                                          : 0.7f) * scale;
+            // One limit for one or two hands (user 2026-12-13: letting go
+            // of a hand dropped the view from 0.35 to 0.20 -- a head bob).
+            const float up_limit = (ledge ? 0.40f : 0.7f) * scale;
             const float down_limit = (ledge ? 0.30f : 0.7f) * scale;
             const float side_limit = (ledge ? 0.5f : 0.35f) * scale;
             virt[2] = fmaxf(real[2] - down_limit, fminf(real[2] + up_limit,
@@ -6800,24 +6851,134 @@ namespace trlvr
                 g_ledge_drive = true;
                 static int lateral = 0;
                 static bool up = false;
+                static bool fast = false;
                 float along = 0.0f;
+                const float ax = g_first_person_hold_axis[0];
+                const float ay = g_first_person_hold_axis[1];
                 if (g_first_person_hold_axis_valid)
-                    along = (g_ladder_offset[0] * g_first_person_hold_axis[0] +
-                             g_ladder_offset[1] * g_first_person_hold_axis[1]) /
-                            scale;
-                if (lateral > 0 && along < 0.05f)
+                    along = (g_ladder_offset[0] * ax +
+                             g_ladder_offset[1] * ay) / scale;
+                // The stroke: how the hands moved the view since the
+                // driving grip took over. Lara is only sent the way the
+                // hands pull (retail's shimmy steps and fast traverse carry
+                // her past the view; chasing back read as getting stuck,
+                // Legend user test 2026-12-13), unless she is far off
+                // (0.45 m).
+                if (hand >= 0 && g_first_person_hold_axis_valid)
+                {
+                    const float s = ((virt[0] - g_ledge_stroke_start[0]) * ax +
+                                     (virt[1] - g_ledge_stroke_start[1]) * ay) /
+                                    scale;
+                    if (fabsf(s) > 0.04f)
+                        g_ledge_stroke_dir = s > 0.0f ? 1 : -1;
+                }
+                if (lateral > 0 && along < 0.04f)
                     lateral = 0;
-                else if (lateral < 0 && along > -0.05f)
+                else if (lateral < 0 && along > -0.04f)
                     lateral = 0;
                 if (lateral == 0)
-                    lateral = along > 0.15f ? 1 : along < -0.15f ? -1 : 0;
+                {
+                    const int want = along > 0.10f ? 1 : along < -0.10f ? -1
+                                                                        : 0;
+                    if (want != 0 && (want == g_ledge_stroke_dir ||
+                                      fabsf(along) > 0.45f))
+                        lateral = want;
+                }
                 // Hands off: only a carried lead moves her, all the way in.
                 if (hand < 0)
                     lateral = g_ledge_carry_along;
+                // Stall (Legend user test 2026-12-13: shimmying from a
+                // braced ledge onto a free-hanging stretch she stopped and
+                // would not move again with the hands, though the stick
+                // works): the key held 0.5 s with her root moved under
+                // 3 cm -- let go of it for 0.15 s and press again (a fresh
+                // press, as a stick swing gives).
+                {
+                    static DWORD repress_until = 0, since = 0;
+                    static float at[2] = { 0.0f, 0.0f };
+                    static unsigned stalls = 0;
+                    const DWORD now_ms = GetTickCount();
+                    float root[2] = { real[0], real[1] };
+                    __try
+                    {
+                        const unsigned char* lara =
+                            *reinterpret_cast<unsigned char* const*>(
+                                kPlayerInstance);
+                        if (lara)
+                        {
+                            root[0] = *reinterpret_cast<const float*>(
+                                lara + 0x10);
+                            root[1] = *reinterpret_cast<const float*>(
+                                lara + 0x14);
+                        }
+                    }
+                    __except(EXCEPTION_EXECUTE_HANDLER) {}
+                    if ((int)(repress_until - now_ms) > 0)
+                        lateral = 0;
+                    else if (lateral == 0)
+                        since = 0;
+                    else if (!since)
+                    {
+                        since = now_ms;
+                        at[0] = root[0];
+                        at[1] = root[1];
+                    }
+                    else
+                    {
+                        const float mx = root[0] - at[0];
+                        const float my = root[1] - at[1];
+                        const float moved = sqrtf(mx * mx + my * my) / scale;
+                        if (moved > 0.03f)
+                        {
+                            since = now_ms;
+                            at[0] = root[0];
+                            at[1] = root[1];
+                        }
+                        else if (now_ms - since > 500)
+                        {
+                            int anim = -1;
+                            __try
+                            {
+                                void* lara = *reinterpret_cast<void* const*>(
+                                    kPlayerInstance);
+                                if (lara)
+                                    anim = lara_anim_index_of(
+                                        lara, lara_current_keylist(lara));
+                            }
+                            __except(EXCEPTION_EXECUTE_HANDLER) {}
+                            if (stalls++ < 40)
+                                log("controls: ledge shimmy %s stalled 0.5 s "
+                                    "(view %+.2f m along, animation %d) -- "
+                                    "key released for a fresh press",
+                                    lateral > 0 ? "right" : "left", along,
+                                    anim);
+                            repress_until = now_ms + 150;
+                            since = 0;
+                            lateral = 0;
+                        }
+                    }
+                }
+                // Far behind the hands: retail's fast shimmy catches up.
+                fast = lateral != 0 && (fast ? fabsf(along) > 0.15f
+                                             : fabsf(along) > 0.30f);
+                g_ledge_drive_fast = fast;
+                // Climb up: a deliberate two-hand pull down -- the view
+                // risen 0.15 m within the last 0.8 s, to over 0.15 m above
+                // her -- not the height the hands happen to rest at (the
+                // view often sits ~0.2 m over her while hanging).
                 const float rise = g_ladder_lead / scale;
-                if (up && (rise < 0.12f || !both_hands))
+                static float low = 0.0f;
+                static DWORD low_at = 0;
+                const DWORD now_ms = GetTickCount();
+                if (!both_hands || rise < low || now_ms - low_at > 800)
+                {
+                    low = rise;
+                    low_at = now_ms;
+                }
+                if (up && (rise < 0.10f || !both_hands))
                     up = false;
-                else if (!up && both_hands && rise > 0.22f)
+                else if (!up && both_hands && rise > 0.15f &&
+                         rise - low > 0.15f)
                     up = true;
                 static int logged_lateral = 0;
                 static bool logged_up = false;
@@ -20322,8 +20483,17 @@ namespace trlvr
                 // (toward the ladder) climbs up, back climbs down.
                 // Left / right the same way (user 2026-12-12: left jumped
                 // her off to the right): Lara's yaw + the stick's own angle.
-                if (g_first_person_vine_climbing && (sector == 1 ||
-                                                     sector == 3))
+                // Ledges too (Legend user test 2026-12-13: on a free-hanging
+                // ledge the shimmy keys did nothing -- with the view turned
+                // 50 deg off the wall, camera-relative "right" was not along
+                // it). Ledges only while the hands make the keys: the stick
+                // (and a jump with it) stays camera-relative, so a jump goes
+                // where she looks.
+                if ((g_first_person_vine_climbing ||
+                     (g_first_person_ledge_hanging &&
+                      !g_first_person_bar_hanging &&
+                      vr_input_ledge_hand_keys())) &&
+                    (sector == 1 || sector == 3))
                 {
                     const float lara_yaw = *reinterpret_cast<const float*>(
                         static_cast<const unsigned char*>(
@@ -28004,6 +28174,11 @@ namespace trlvr
         return std::isfinite(depth) && depth > 0.05f;
     }
 
+    bool camera_first_person_ledge_fast()
+    {
+        return g_first_person_active && g_ledge_drive && g_ledge_drive_fast;
+    }
+
     bool camera_first_person_ledge_drive(int* lateral, bool* up)
     {
         if (lateral)
@@ -28078,12 +28253,26 @@ namespace trlvr
             if (!first_person_controller_world_pose(hand == 0,
                                                     &controller))
                 continue;
+            // Physical ledge view: the view (and so the controller's world
+            // pose) follows the gripping hand, which hid the pull (Legend
+            // log 2026-12-13: "ledge pull +0.00 m"). Measure the hand
+            // without that shift: its pull relative to Lara herself.
+            float shift[3] = { 0.0f, 0.0f, 0.0f };
+            if (g_first_person_ledge_hanging && !g_first_person_bar_hanging &&
+                std::isfinite(g_ladder_offset[0]) &&
+                std::isfinite(g_ladder_offset[1]) &&
+                std::isfinite(g_ladder_lead))
+            {
+                shift[0] = g_ladder_offset[0];
+                shift[1] = g_ladder_offset[1];
+                shift[2] = g_ladder_lead;
+            }
             const float dx = grip.world_pose.m[3][0] - grip.snap[0] -
-                             controller.m[3][0];
+                             (controller.m[3][0] - shift[0]);
             const float dy = grip.world_pose.m[3][1] - grip.snap[1] -
-                             controller.m[3][1];
+                             (controller.m[3][1] - shift[1]);
             const float dz = grip.world_pose.m[3][2] - grip.snap[2] -
-                             controller.m[3][2];
+                             (controller.m[3][2] - shift[2]);
             // The live direction starts as the grab-time one and follows
             // the hold's axis frame to frame, keeping its sign by
             // continuity (round a 90-degree corner the grab-time direction

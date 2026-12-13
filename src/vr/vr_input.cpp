@@ -213,6 +213,7 @@ namespace trlvr
         bool g_ledge_pull_left = false;
         bool g_ledge_pull_right = false;
         bool g_ledge_pull_up = false;
+        DWORD g_ledge_hand_keys_at = 0;   // ledge shimmy keys from the hands
         DWORD g_ledge_pull_requested_at = 0;
         bool g_ledge_climb_followthrough = false;
         // Jump is tapped, not held, for a two-hand pull-up: holding it is
@@ -3429,6 +3430,12 @@ namespace trlvr
         return g_ready && g_trigger_held[left ? 0 : 1];
     }
 
+    bool vr_input_ledge_hand_keys()
+    {
+        return g_ledge_hand_keys_at &&
+               GetTickCount() - g_ledge_hand_keys_at <= 100;
+    }
+
     bool vr_input_stick_moving()
     {
         return g_move_dir[0] || g_move_dir[1] || g_move_dir[2] ||
@@ -5009,6 +5016,13 @@ namespace trlvr
                     g_ledge_pull_up = ledge_up;
                     g_ledge_pull_left = ledge_lateral < 0;
                     g_ledge_pull_right = ledge_lateral > 0;
+                    if (ledge_lateral != 0)
+                        g_ledge_hand_keys_at = GetTickCount();
+                    // Far behind the view: retail's fast shimmy (Action).
+                    if (ledge_lateral != 0 && !ledge_up &&
+                        camera_first_person_ledge_fast() &&
+                        (fast_traversal_flags() & 1u) != 0)
+                        want['E'] = true;
                 }
                 g_move_dir[0] = bar_hanging
                     ? g_stick_dir[0] : g_ledge_pull_up;
@@ -5041,6 +5055,8 @@ namespace trlvr
                                                bar_hanging);
                     g_move_dir[1] = direction < 0;
                     g_move_dir[3] = direction > 0;
+                    g_ledge_hand_keys_at = ledge_hanging && direction != 0
+                        ? GetTickCount() : g_ledge_hand_keys_at;
                     // Hold Action (the game's LT fast-traversal button)
                     // while hands alternate.
                     if (g_fast_shimmy.active)
@@ -5087,6 +5103,7 @@ namespace trlvr
                         g_move_dir[1] = ledge_lateral < 0;
                         g_move_dir[3] = ledge_lateral > 0;
                         climb_carried = true;
+                        g_ledge_hand_keys_at = GetTickCount();
                     }
                 }
                 // A vertical climb keeps its direction through the moment

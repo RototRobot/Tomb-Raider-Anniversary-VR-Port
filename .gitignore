@@ -37,3 +37,4 @@ travr_image*.bin
 # Release zips and local backups
 *.zip
 /backups/
+release/RELEASE_NOTES_0.0.9.md

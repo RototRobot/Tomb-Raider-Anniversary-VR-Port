@@ -4,8 +4,6 @@
 // first, so this file sitting next to tra.exe is the whole injection story --
 // no launcher, no injector, nothing patched on disk.
 
-#include "../re/image_dump.h"
-#include "../re/state_probe.h"
 #include "../vr/hook.h"
 #include "../vr/tune.h"
 #include "../vr/vr_session.h"
@@ -42,18 +40,7 @@ extern "C"
             return nullptr;
         }
         if (vanilla_mode())
-        {
-            if (research_mode())
-            {
-                // By now the packer has unpacked the game's code.
-                log("research: Direct3DCreate9(%u) called from %p",
-                    SDKVersion, _ReturnAddress());
-                image_dump_once();
-                image_dump_later();
-                state_probe_start();
-            }
             return real(SDKVersion);
-        }
 
         // Before the backend, not after: DXVK creates its Vulkan instance
         // inside Direct3DCreate9, and by then it has to know which Vulkan
@@ -145,15 +132,6 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
     case DLL_PROCESS_ATTACH:
     {
         DisableThreadLibraryCalls(module);
-        if (research_mode())
-        {
-            log_open();
-            wchar_t exe[MAX_PATH]{};
-            GetModuleFileNameW(nullptr, exe, MAX_PATH);
-            log("host: %S", exe);
-            log("research: research_mode = 1 -- system d3d9, no hooks, no "
-                "VR; the unpacked game is dumped to travr_image.bin");
-        }
         if (vanilla_mode())
             break;
         load_config();

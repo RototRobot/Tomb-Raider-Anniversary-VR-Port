@@ -24,11 +24,4 @@ namespace trlvr
     // or DXVK, so the game runs as if this DLL were not installed.
     bool vanilla_mode();
 
-    // Anniversary port, research stage: [developer] research_mode = 1 in
-    // travr.ini makes the proxy run as in vanilla mode (system d3d9,
-    // nothing touched) and only log, dump the unpacked game image and
-    // probe a few mapped variables. 0 by default since the addresses were
-    // mapped (2026-12-04; it was 1 before). vanilla_mode() is true while
-    // this is.
-    bool research_mode();
 }

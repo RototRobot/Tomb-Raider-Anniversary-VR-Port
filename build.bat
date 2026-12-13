@@ -17,8 +17,6 @@ if errorlevel 1 exit /b 1
 
 set SRC=
 set SRC=%SRC% "%ROOT%src\proxy\dllmain.cpp"
-set SRC=%SRC% "%ROOT%src\re\image_dump.cpp"
-set SRC=%SRC% "%ROOT%src\re\state_probe.cpp"
 set SRC=%SRC% "%ROOT%src\proxy\backend.cpp"
 set SRC=%SRC% "%ROOT%src\proxy\proxy_d3d9.cpp"
 set SRC=%SRC% "%ROOT%src\proxy\proxy_device.cpp"
