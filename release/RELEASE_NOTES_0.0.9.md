@@ -2,7 +2,7 @@
 
 The first release of the Anniversary port of the Tomb Raider: Legend VR mod. Anniversary was built on Legend's engine, so nearly everything from the Legend mod comes across, plus new features made for this game. It is a beta: bug reports with logs are very welcome (see **Reporting problems** below).
 
-**Download:** `TRAVRmod-0.0.9.zip`. Copy everything inside `Main - Copy these into the base game folder` into the folder containing `tra.exe` and follow `READ ME FIRST.txt`. In the game's Setup dialog, keep **Use 2.0 Shader Features** and **Use 3.0 Shader Features** off. On the GOG release, rename GOG's own `d3d9.dll` first.
+**Download:** `TRAVRmod-0.0.9.zip`. Copy everything inside `Main - Copy these into the base game folder` into the folder containing `tra.exe` and follow `READ ME FIRST.txt`. On GOG, leave **Use 2.0 Shader Features** unticked in the game's Setup dialog (Steam hides the option and leaves it off). On the GOG release, rename GOG's own `d3d9.dll` first.
 
 Much of the Legend mod this builds on comes from **Mr Kaizer**: OpenXR support, the in-headset settings panel, smooth view changes, the picture controls, body physics and much of god mode. Thank you!
 
@@ -35,7 +35,7 @@ Much of the Legend mod this builds on comes from **Mr Kaizer**: OpenXR support, 
 - Optional **sharpening** (`sharpening`) and an optional **underwater tint** (`underwater_tint`), since the game's own underwater colouring needs the Fullscreen Effects the mod turns off.
 
 ## Known limitations
-- The Setup dialog's 2.0 / 3.0 shader options are not supported; keep them off.
+- The Setup dialog's 2.0 / 3.0 shader options are not supported; on GOG leave Use 2.0 Shader Features unticked. Steam users can show the options with the `ExtendedDialog` registry value in `READ ME FIRST.txt`.
 - Anniversary has no grenades, flares, binoculars, personal light or PDA, so the buttons the Legend layout gives those do nothing.
 - Graphics options can only be changed in the Setup dialog.
 - Cinematics play in third person (or in theatre mode).

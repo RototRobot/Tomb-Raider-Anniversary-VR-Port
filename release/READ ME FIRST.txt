@@ -49,10 +49,15 @@ It is a beta: please report anything that goes wrong.
 ------------------------------------------------------------
 Run Tomb Raider: Anniversary normally once, reach the main menu, then quit.
 
-Open the game's Setup dialog (Advanced) and turn OFF:
+GOG copies: the game's Setup dialog shows "Use 2.0 Shader Features".
+Leave it UNTICKED ("Use 3.0 Shader Features" then greys out). The shader
+options are not supported in VR yet.
 
-    Use 2.0 Shader Features     (not supported in VR yet)
-    Use 3.0 Shader Features     (the same)
+Steam copies: the Setup dialog hides the shader options and the game
+leaves them off -- nothing to change. To show them anyway (the extended
+Setup dialog), run this once in a command prompt, then reopen Setup:
+
+    reg add "HKCU\Software\Crystal Dynamics\Tomb Raider: Anniversary" /v ExtendedDialog /t REG_DWORD /d 1 /f
 
 The mod sets three other options itself at every start, whatever the Setup
 dialog says (travr.ini, [vr]):
@@ -64,7 +69,8 @@ dialog says (travr.ini, [vr]):
 Set any of them to "game" to keep the Setup dialog's choice instead.
 
 Black scene in the headset? Reopen the game's Setup dialog and check that
-both shader options are OFF.
+"Use 2.0 Shader Features" is unticked (on Steam, show it with the command
+above first).
 
 
 ------------------------------------------------------------
@@ -303,8 +309,8 @@ To start over with all defaults, rename travr.ini and start the game once.
 ------------------------------------------------------------
 KNOWN LIMITATIONS
 ------------------------------------------------------------
-  * The Setup dialog's 2.0 / 3.0 shader options are not supported. Keep
-    them off.
+  * The Setup dialog's 2.0 / 3.0 shader options are not supported. Leave
+    "Use 2.0 Shader Features" unticked where it is shown (GOG).
   * The game's Fullscreen Effects and Depth of Field are forced off, so its
     own underwater colouring is missing (underwater_tint adds a simple one).
   * Graphics options can only be changed in the Setup dialog (or with the

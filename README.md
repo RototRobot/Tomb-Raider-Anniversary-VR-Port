@@ -248,13 +248,21 @@ place under both. The main menu shows the version and the runtime in use.
 
 ### 1. Prepare the game
 
-Run Tomb Raider: Anniversary once normally, reach the main menu, and quit. In
-the game's **Setup** dialog (Advanced) turn **off**:
+Run Tomb Raider: Anniversary once normally, reach the main menu, and quit.
 
-| Setting | Why |
-|---|---|
-| Use 2.0 Shader Features | Not supported in VR yet (it black-screens many PCs even without the mod) |
-| Use 3.0 Shader Features | The same |
+**GOG copies:** the game's **Setup** dialog shows **Use 2.0 Shader Features**.
+Leave it **unticked** (Use 3.0 Shader Features then greys out). The shader
+paths are not supported in VR yet and black-screen many PCs even without the
+mod.
+
+**Steam copies:** the Setup dialog hides the shader options and the game
+leaves them off, so there is nothing to change. To show them anyway (the
+extended Setup dialog), run this once in PowerShell or a command prompt and
+reopen the Setup dialog:
+
+```
+reg add "HKCU\Software\Crystal Dynamics\Tomb Raider: Anniversary" /v ExtendedDialog /t REG_DWORD /d 1 /f
+```
 
 The mod sets three other options itself at every start, whatever the Setup
 dialog says: **Depth of Field off** and **Fullscreen Effects off** (both blur
@@ -566,7 +574,8 @@ build; report problems with it here, not upstream.
 
 ## Known limitations
 
-- **The 2.0 / 3.0 shader options are not supported.** Keep them off.
+- **The 2.0 / 3.0 shader options are not supported.** Leave Use 2.0 Shader
+  Features unticked where the Setup dialog shows it (GOG).
 - **The game's Fullscreen Effects and Depth of Field are forced off**, so the
   game's own underwater colouring is missing; `underwater_tint` adds a simple
   one.
