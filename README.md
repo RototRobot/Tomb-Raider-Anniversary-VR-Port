@@ -22,9 +22,11 @@ available.
 > about that.
 
 > [!NOTE]
-> **Version 0.0.9 Beta.** This is the first release of the Anniversary port.
+> **Version 0.0.10 Beta.** An early beta of the Anniversary port.
 > Expect rough edges. Bug reports with logs are very welcome; see
-> [Troubleshooting](#troubleshooting). What is in it is in
+> [Troubleshooting](#troubleshooting). What changed is in
+> [`release/RELEASE_NOTES_0.0.10.md`](release/RELEASE_NOTES_0.0.10.md); the
+> full feature list of the first release is in
 > [`release/RELEASE_NOTES_0.0.9.md`](release/RELEASE_NOTES_0.0.9.md).
 
 > [!IMPORTANT]

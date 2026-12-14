@@ -6646,6 +6646,43 @@ namespace trlvr
                 memcpy(virt, real, sizeof(virt));
                 valid = true;
             }
+            // A stick turn swings the controllers round the head with the
+            // whole playspace; that is not the hands moving (user
+            // 2026-12-14: turning with the right stick on a ledge still
+            // turned all of Lara -- the view, and her body drawn at it,
+            // followed the swung controller). For a moment after the turn
+            // changes (the camera takes it a frame later) every held grip
+            // absorbs its controller's shift, as a new grip does.
+            static float last_turn = 0.0f;
+            static DWORD turned_at = 0;
+            const float turn_now = vr_input_first_person_turn();
+            if (std::isfinite(turn_now) && fabsf(turn_now - last_turn) > 1.0e-4f)
+            {
+                last_turn = turn_now;
+                turned_at = GetTickCount();
+            }
+            const bool turning = turned_at && GetTickCount() - turned_at < 80;
+            if (turning)
+                for (int h = 0; h < 2; ++h)
+                {
+                    if (h == hand || !g_ledge_hand_grip[h].held)
+                        continue;
+                    Mat4 other;
+                    g_recoil_bypass = true;
+                    const bool other_posed =
+                        first_person_controller_world_pose(h == 0, &other);
+                    g_recoil_bypass = false;
+                    if (!other_posed)
+                        continue;
+                    LedgeHandGrip& g = g_ledge_hand_grip[h];
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        const float d = g.world_pose.m[3][k] - g.snap[k] -
+                                        other.m[3][k];
+                        if (std::isfinite(d))
+                            g.snap[k] += d;
+                    }
+                }
             // Toward the ladder (horizontal unit vector), for the lean
             // limits; from her eye to the driving hand's rung.
             float toward[2] = { 0.0f, 0.0f };
@@ -6692,6 +6729,20 @@ namespace trlvr
                         }
                         memcpy(g_ledge_stroke_start, virt,
                                sizeof(g_ledge_stroke_start));
+                    }
+                    else if (turning)
+                    {
+                        // The turn's swing of the controller: absorbed.
+                        for (int k = 0; k < 3; ++k)
+                        {
+                            grip.snap[k] += d[k];
+                            d[k] = 0.0f;
+                        }
+                        static unsigned turn_reports = 0;
+                        if (turn_reports++ < 5)
+                            log("controls: %s view holds through a stick "
+                                "turn (grips re-anchored)",
+                                ledge ? "ledge" : "ladder");
                     }
                     // One hand on a ledge: the view keeps its height (user
                     // 2026-12-13, Legend: "extra head bob" -- each stroke's
@@ -6864,25 +6915,68 @@ namespace trlvr
                 // her past the view; chasing back read as getting stuck,
                 // Legend user test 2026-12-13), unless she is far off
                 // (0.45 m).
+                // 0.08 m (was 0.04): a holding hand drifting while the other
+                // reaches no longer reads as a stroke back (log 2026-12-14:
+                // "-0.27 m -> shimmy left" mid hand-over-hand to the right).
                 if (hand >= 0 && g_first_person_hold_axis_valid)
                 {
                     const float s = ((virt[0] - g_ledge_stroke_start[0]) * ax +
                                      (virt[1] - g_ledge_stroke_start[1]) * ay) /
                                     scale;
-                    if (fabsf(s) > 0.04f)
+                    if (fabsf(s) > 0.08f)
                         g_ledge_stroke_dir = s > 0.0f ? 1 : -1;
                 }
-                if (lateral > 0 && along < 0.04f)
+                // Momentum through hand swaps (user 2026-12-14: she did not
+                // keep up with hand-over-hand; log: each new grip found her
+                // ~0.12 m past the view from her last step, so she stopped
+                // and restarted every stroke). While the strokes keep moving
+                // the view her way (progress within 0.6 s) the key stays
+                // held until she is 0.20 m ahead; otherwise the old stop.
+                static float progress_ref = 0.0f;
+                static DWORD progress_at = 0;
+                static int progress_dir = 0;
+                const DWORD progress_now = GetTickCount();
+                const float view_along = g_first_person_hold_axis_valid
+                    ? (virt[0] * ax + virt[1] * ay) / scale : 0.0f;
+                if (lateral != 0 && hand >= 0)
+                {
+                    const float moved = (view_along - progress_ref) *
+                                        float(lateral);
+                    if (moved > 0.02f)
+                    {
+                        progress_ref = view_along;
+                        progress_at = progress_now;
+                        progress_dir = lateral;
+                    }
+                    else if (moved < 0.0f)
+                        progress_ref = view_along;
+                }
+                const bool stroking = lateral != 0 &&
+                                      progress_now - progress_at < 600;
+                const float stop_at = stroking ? -0.20f : 0.04f;
+                if (lateral > 0 && along < stop_at)
                     lateral = 0;
-                else if (lateral < 0 && along > -0.04f)
+                else if (lateral < 0 && along > -stop_at)
                     lateral = 0;
                 if (lateral == 0)
                 {
                     const int want = along > 0.10f ? 1 : along < -0.10f ? -1
                                                                         : 0;
+                    // Straight after a stroke run she holds rather than turn
+                    // back (log 2026-12-14, 60.8 / 64.5 s: momentum carried
+                    // her 0.23 m ahead, the settling reach read as a stroke
+                    // back, and she went left 0.1-0.2 s mid run right).
+                    const bool reversal = want == -progress_dir &&
+                                          progress_now - progress_at < 600;
                     if (want != 0 && (want == g_ledge_stroke_dir ||
-                                      fabsf(along) > 0.45f))
+                                      fabsf(along) > 0.45f) &&
+                        (!reversal || fabsf(along) > 0.45f))
+                    {
                         lateral = want;
+                        progress_ref = view_along;
+                        progress_at = progress_now;
+                        progress_dir = want;
+                    }
                 }
                 // Hands off: only a carried lead moves her, all the way in.
                 if (hand < 0)
@@ -9828,7 +9922,15 @@ namespace trlvr
                         kOffCwTransform);
                     // Heading vector convention: (sin(yaw), -cos(yaw), 0).
                     const float camera_yaw = atan2f(cam[8], -cam[9]);
-                    if (std::isfinite(lara_yaw) && std::isfinite(camera_yaw) &&
+                    // Not while climbing or hanging (user 2026-12-14: on a
+                    // ledge, looking or turning round twisted her body off
+                    // the wall): she stays square to what she holds.
+                    const bool holding_on =
+                        g_first_person_traversal == TraversalClimb ||
+                        g_first_person_ledge_hanging ||
+                        g_first_person_bar_hanging;
+                    if (!holding_on && std::isfinite(lara_yaw) &&
+                        std::isfinite(camera_yaw) &&
                         cam[8] * cam[8] + cam[9] * cam[9] > 1.0e-4f)
                         torso_turn = wrap_pi(camera_yaw - lara_yaw);
                 }
@@ -20569,11 +20671,18 @@ namespace trlvr
                             steering);
                     }
                 }
+                // On a ledge the stick always follows the view, not only
+                // with jump held (user 2026-12-14): facing the wall right is
+                // right; looking right along it forward is right (she leans
+                // and jumps that way); turned round forward is back.
+                // Retail's own mapping used the stale third-person heading.
+                const bool ledge_stick = g_first_person_ledge_hanging &&
+                                         !g_first_person_bar_hanging;
                 if (g_first_person_traversal == TraversalClimb &&
                     !g_first_person_vine_climbing &&
                     g_first_person_turn_ready &&
                     g_first_person_actor_offset_valid &&
-                    vr_input_first_person_jump_held())
+                    (ledge_stick || vr_input_first_person_jump_held()))
                 {
                     float right = 0.0f, forward = 0.0f;
                     if (vr_input_first_person_move(&right, &forward))

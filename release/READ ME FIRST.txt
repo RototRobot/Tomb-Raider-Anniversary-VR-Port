@@ -1,5 +1,5 @@
 ================================================================
-  Tomb Raider: Anniversary  --  VR mod          VERSION 0.0.9 BETA
+  Tomb Raider: Anniversary  --  VR mod          VERSION 0.0.10 BETA
 ================================================================
 
 Please report anything that goes wrong (see REPORTING PROBLEMS at the end)
