@@ -54,6 +54,8 @@ for %%F in ("!ROOT!input\bindings_*.json") do copy /y "%%~F" "!MAIN!\%%~nxF" >nu
 rem Pouch item models (grenade, medipack) drawn in first person.
 if not exist "!MAIN!\travr_models" mkdir "!MAIN!\travr_models"
 for %%F in ("!ROOT!extras\models\*.travrmesh") do copy /y "%%~F" "!MAIN!\travr_models\%%~nxF" >nul
+if not exist "!MAIN!\travr_luts" mkdir "!MAIN!\travr_luts"
+for %%F in ("!ROOT!extras\luts\*.*") do copy /y "%%~F" "!MAIN!\travr_luts\%%~nxF" >nul
 copy /y "!ROOT!release\READ ME FIRST.txt"               "!DEST!\READ ME FIRST.txt" >nul
 copy /y "!ROOT!release\VR CONTROLLER BINDINGS.txt"      "!DEST!\VR CONTROLLER BINDINGS.txt" >nul
 

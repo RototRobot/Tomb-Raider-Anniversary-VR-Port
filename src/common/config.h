@@ -213,6 +213,24 @@ namespace trlvr
         float picture_contrast = 1.0f;
         // CAS sharpening of the headset image, 0 (off) .. 1.
         float sharpening = 0.0f;
+        // Saturation (0 .. 2, 1 = unchanged) and fake HDR (local tone
+        // mapping, 0 off .. 1) of the headset image (2026-12-18).
+        float picture_saturation = 1.0f;
+        float picture_fake_hdr = 0.0f;
+        // More colour controls (2026-12-22), same pass: white balance
+        // (-1 .. 1), vibrance (-1 .. 1), lift (-0.5 .. 0.5) / gamma
+        // (0.5 .. 2) / gain (0.5 .. 2), a colour-grading LUT from
+        // travr_luts (file name, "" = none) and its strength (0 .. 1),
+        // and posterize (colour levels 0 / 2 .. 32, 0 = off).
+        float picture_temperature = 0.0f;
+        float picture_tint = 0.0f;
+        float picture_vibrance = 0.0f;
+        float picture_lift = 0.0f;
+        float picture_gamma = 1.0f;
+        float picture_gain = 1.0f;
+        wchar_t picture_lut[MAX_PATH] = L"";
+        float picture_lut_strength = 1.0f;
+        float picture_posterize = 0.0f;
         bool picture_follow_game = true;
         // Upstream 1.1.0 widens the screen to 4:3 while a Bink movie plays
         // (cutscene movies, and the menus drawn over a movie backdrop).
@@ -478,6 +496,21 @@ namespace trlvr
         // (theatre_backdrop). Metres; the box is centred on Lara's spot and
         // reaches board_diorama_below under her floor.
         bool board_diorama = false;
+        // Round table (user 2026-12-15, after Civilization VII VR): the
+        // world inside an upright cylinder (diameter board_diorama_width,
+        // same height / below) cut against the scene's depth, everything
+        // else dark -- for mixed reality with a chroma-key backdrop.
+        bool board_diorama_round = false;
+        // Its own size (user 2026-12-15): diameter and how far it reaches
+        // under the floor, table metres. No top: everything above shows.
+        float board_round_diameter = 0.5f;
+        float board_round_below = 0.1f;
+        // A base plate under the table (user 2026-12-15): the model
+        // travr_models\round_table_base.travrmesh, its centre disc fitted to
+        // the table times board_round_base_size, its top at the slice's
+        // bottom.
+        bool board_round_base = true;
+        float board_round_base_size = 1.0f;
         float board_diorama_width = 0.6f;
         float board_diorama_depth = 0.6f;
         float board_diorama_height = 0.45f;

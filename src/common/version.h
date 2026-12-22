@@ -1,4 +1,4 @@
 #pragma once
 
 // The mod's version: the main menu watermark and the log's first line.
-#define TRLVR_VERSION "0.0.10 Beta"
+#define TRLVR_VERSION "0.0.12 Beta"

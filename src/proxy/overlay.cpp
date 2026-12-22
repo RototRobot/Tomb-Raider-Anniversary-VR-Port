@@ -18,6 +18,8 @@
 #include "imgui_impl_win32.h"
 
 #include <algorithm>
+#include <string>
+#include <vector>
 #include <cstdio>
 #include <windows.h>
 #include <xinput.h>     // the XINPUT_GAMEPAD_* bits only; nothing linked
@@ -484,6 +486,122 @@ namespace trlvr
             return changed;
         }
 
+        // The LUT files in travr_luts (image files only), read when the
+        // list is opened.
+        std::vector<std::wstring> lut_files()
+        {
+            std::vector<std::wstring> files;
+            wchar_t pattern[MAX_PATH]{};
+            swprintf(pattern, MAX_PATH, L"%ls\\travr_luts\\*", exe_dir());
+            WIN32_FIND_DATAW found{};
+            HANDLE h = FindFirstFileW(pattern, &found);
+            if (h == INVALID_HANDLE_VALUE)
+                return files;
+            do
+            {
+                if (found.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+                    continue;
+                const wchar_t* dot = wcsrchr(found.cFileName, L'.');
+                if (dot && (!_wcsicmp(dot, L".png") || !_wcsicmp(dot, L".bmp") ||
+                            !_wcsicmp(dot, L".jpg") || !_wcsicmp(dot, L".tif") ||
+                            !_wcsicmp(dot, L".tiff")))
+                    files.push_back(found.cFileName);
+            } while (FindNextFileW(h, &found));
+            FindClose(h);
+            std::sort(files.begin(), files.end(),
+                      [](const std::wstring& a, const std::wstring& b) {
+                          return _wcsicmp(a.c_str(), b.c_str()) < 0; });
+            return files;
+        }
+
+        std::string utf8(const wchar_t* text)
+        {
+            char out[MAX_PATH * 3]{};
+            WideCharToMultiByte(CP_UTF8, 0, text, -1, out, sizeof(out),
+                                nullptr, nullptr);
+            return out;
+        }
+
+        void colour_grading_section(Config& c)
+        {
+            ImGui::SeparatorText("Colour grading");
+            slider("Lift (shadows)", &c.picture_lift, -0.5f, 0.5f, "%+.2f",
+                   L"vr", L"picture_lift",
+                   "Raises (above 0) or crushes (below 0) the darkest parts "
+                   "while leaving white alone. 0 = off.");
+            slider("Gamma (mid-tones)", &c.picture_gamma, 0.5f, 2.0f, "%.2f",
+                   L"vr", L"picture_gamma",
+                   "Above 1 brightens the mid-tones, below 1 darkens them; "
+                   "black and white stay put. 1 = off.");
+            slider("Gain (highlights)", &c.picture_gain, 0.5f, 2.0f, "%.2f",
+                   L"vr", L"picture_gain",
+                   "Scales the whole image from black up: above 1 brighter "
+                   "highlights, below 1 dimmer. 1 = off.");
+
+            static std::vector<std::wstring> files;
+            const std::string current = c.picture_lut[0]
+                ? utf8(c.picture_lut) : std::string("None");
+            if (ImGui::BeginCombo("LUT", current.c_str()))
+            {
+                if (ImGui::IsWindowAppearing())
+                    files = lut_files();
+                if (ImGui::Selectable("None", c.picture_lut[0] == L'\0'))
+                {
+                    c.picture_lut[0] = L'\0';
+                    config_save_setting(L"vr", L"picture_lut", L"");
+                }
+                for (const std::wstring& f : files)
+                {
+                    const bool chosen = _wcsicmp(f.c_str(), c.picture_lut) == 0;
+                    if (ImGui::Selectable(utf8(f.c_str()).c_str(), chosen))
+                    {
+                        wcsncpy_s(c.picture_lut, f.c_str(), _TRUNCATE);
+                        config_save_setting(L"vr", L"picture_lut",
+                                            c.picture_lut);
+                    }
+                }
+                if (files.empty())
+                    ImGui::TextDisabled("No files in travr_luts");
+                ImGui::EndCombo();
+            }
+            help("A colour-grading look-up table from the travr_luts folder "
+                 "beside the game: an image N*N wide and N high (1024x32 or "
+                 "4096x64), the layout ReShade LUTs use. Edit neutral_32.png "
+                 "in an image editor to make your own.");
+            if (c.picture_lut[0])
+                slider("LUT strength", &c.picture_lut_strength, 0.0f, 1.0f,
+                       "%.2f", L"vr", L"picture_lut_strength",
+                       "How much of the LUT's look is mixed in. 1 = all of it.");
+            slider("Posterize", &c.picture_posterize, 0.0f, 32.0f, "%.0f",
+                   L"vr", L"picture_posterize",
+                   "Cuts each colour down to this many levels for a cartoon "
+                   "or retro look. 0 = off (values below 2 count as off).");
+        }
+
+        void reset_colour(Config& c)
+        {
+            c.picture_saturation = 1.0f;
+            c.picture_fake_hdr = 0.0f;
+            c.picture_vibrance = 0.0f;
+            c.picture_temperature = 0.0f;
+            c.picture_tint = 0.0f;
+            c.picture_lift = 0.0f;
+            c.picture_gamma = 1.0f;
+            c.picture_gain = 1.0f;
+            c.picture_lut[0] = L'\0';
+            c.picture_lut_strength = 1.0f;
+            c.picture_posterize = 0.0f;
+            const wchar_t* keys[][2] = {
+                { L"picture_saturation", L"1" }, { L"picture_fake_hdr", L"0" },
+                { L"picture_vibrance", L"0" }, { L"picture_temperature", L"0" },
+                { L"picture_tint", L"0" }, { L"picture_lift", L"0" },
+                { L"picture_gamma", L"1" }, { L"picture_gain", L"1" },
+                { L"picture_lut", L"" }, { L"picture_lut_strength", L"1" },
+                { L"picture_posterize", L"0" } };
+            for (const auto& k : keys)
+                config_save_setting(L"vr", k[0], k[1]);
+        }
+
         void scale_section(Config& c)
         {
             slider("World scale", &c.world_scale, 100.0f, 600.0f, "%.0f",
@@ -666,8 +784,7 @@ namespace trlvr
                 config_set_third_person_mode(mode);
                 camera_set_third_person_mode(mode);
             }
-            help("All four in turn: Classic, Shoulder, Board, First person. "
-                 "The game's VR Settings page sets this too.");
+            help("All four in turn: Classic, Shoulder, Board, First person.");
             if (!g_adv)
                 return;
             slider("Glide between views", &c.view_transition_seconds, 0.0f,
@@ -1773,10 +1890,36 @@ namespace trlvr
                    L"board_diorama",
                    "The tabletop world inside a box open at the front and "
                    "top, the rest of the room dark.");
+            toggle("Round table", &c.board_diorama_round, L"vr",
+                   L"board_diorama_round",
+                   "Only the world inside an upright cylinder shows, cut "
+                   "cleanly at its wall; everything else is dark (or your "
+                   "room, with a chroma-key backdrop colour).");
+            if (c.board_diorama_round)
+            {
+                slider("Table diameter", &c.board_round_diameter, 0.1f,
+                       2.0f, "%.2f m", L"vr", L"board_round_diameter",
+                       "The round table's size in your room.");
+                slider("Depth below the floor", &c.board_round_below, 0.0f,
+                       1.0f, "%.2f m", L"vr", L"board_round_below",
+                       "How far the slice of world reaches under Lara's "
+                       "floor. Above it nothing is cut.");
+                toggle("Base plate", &c.board_round_base, L"vr",
+                       L"board_round_base",
+                       "A stone plinth under the table (travr_models\\"
+                       "round_table_base.travrmesh).");
+                if (c.board_round_base)
+                    slider("Base plate size", &c.board_round_base_size,
+                           0.5f, 3.0f, "%.2f", L"vr",
+                           L"board_round_base_size",
+                           "Its centre disc to the table's width: 1 fits "
+                           "the table on the disc.");
+                return;
+            }
             slider("Box width", &c.board_diorama_width, 0.1f, 3.0f, "%.2f m",
                    L"vr", L"board_diorama_width", nullptr);
-            slider("Box depth", &c.board_diorama_depth, 0.1f, 3.0f, "%.2f m",
-                   L"vr", L"board_diorama_depth", nullptr);
+            slider("Box depth", &c.board_diorama_depth, 0.1f, 3.0f,
+                   "%.2f m", L"vr", L"board_diorama_depth", nullptr);
             slider("Box height", &c.board_diorama_height, 0.1f, 3.0f,
                    "%.2f m", L"vr", L"board_diorama_height", nullptr);
             slider("Depth below the floor", &c.board_diorama_below, 0.0f,
@@ -2833,10 +2976,39 @@ namespace trlvr
                        "Contrast-adaptive sharpening (AMD CAS) on the headset "
                        "image: soft areas are sharpened more than edges, so it "
                        "adds little halo or shimmer. 0 = off.");
+                slider("Saturation", &c.picture_saturation, 0.0f, 2.0f,
+                       "%.2f", L"vr", L"picture_saturation",
+                       "Colour strength of the headset image. 1 = as the "
+                       "game draws it, 0 = black and white, 2 = double.");
+                slider("Vibrance", &c.picture_vibrance, -1.0f, 1.0f, "%+.2f",
+                       L"vr", L"picture_vibrance",
+                       "A gentler saturation: dull colours are strengthened "
+                       "more than strong ones, so skin and bright colours "
+                       "stay natural. 0 = off.");
+                slider("Temperature", &c.picture_temperature, -1.0f, 1.0f,
+                       "%+.2f", L"vr", L"picture_temperature",
+                       "White balance: below 0 cooler (bluer), above 0 "
+                       "warmer (more orange). 0 = as the game draws it.");
+                slider("Tint", &c.picture_tint, -1.0f, 1.0f, "%+.2f", L"vr",
+                       L"picture_tint",
+                       "White balance: below 0 greener, above 0 more "
+                       "magenta. 0 = as the game draws it.");
+                slider("Fake HDR", &c.picture_fake_hdr, 0.0f, 1.0f, "%.2f",
+                       L"vr", L"picture_fake_hdr",
+                       "Local tone mapping: dark areas lifted and bright ones "
+                       "rolled off while local detail and contrast are "
+                       "boosted, like an HDR photo. 0 = off.");
                 toggle("Use the game's brightness / contrast",
                        &c.picture_follow_game, L"vr", L"picture_follow_game",
                        "The game's own sliders only work fullscreen; this "
                        "applies what they set to the headset image instead.");
+                if (g_adv)
+                    colour_grading_section(c);
+                if (ImGui::Button("Reset colour"))
+                    reset_colour(c);
+                help("Puts Saturation, Fake HDR, Vibrance, Temperature, Tint "
+                     "and the colour grading settings back to their defaults "
+                     "(Brightness, Contrast and Sharpening are left alone).");
                 if (g_adv)
                     toggle("Movies, menus and loading screens at 4:3",
                            &c.movie_widen_4x3, L"vr", L"movie_widen_4x3",

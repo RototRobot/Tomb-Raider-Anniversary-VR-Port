@@ -310,6 +310,34 @@ namespace trlvr
                                unsigned* colours);
     unsigned vr_diorama_openings(float (*out)[3], unsigned max,
                                  bool* eye_inside);
+    // Round-table diorama: on, and its closed cylinder (one winding all
+    // round).
+    bool vr_diorama_round();
+    // Game-world triangles (z up) round Lara's feet; 576 vertices.
+    unsigned vr_diorama_cylinder(float (*out)[3], unsigned max);
+    // Game world -> this eye's clip space, as this frame's world draws.
+    bool vr_world_clip_matrix(Eye eye, float out[4][4]);
+    // Round table: the clip planes (clip space, kept where >= 0) of the
+    // world draw just substituted for this eye, so geometry outside the
+    // table on the head's side is not drawn. False: none for this draw.
+    bool vr_draw_cut_planes(Eye eye, float out[6][4], unsigned* count);
+    // Where the round table stands this frame: its centre at Lara's floor
+    // (game world, z up), its radius and the game units per table metre.
+    bool vr_round_table_place(float centre[3], float* radius, float* units);
+    // A hand is at (or holding) one of the tray's handles.
+    bool vr_round_tray_hover();
+    // Which tray handle to light (0 +x, 1 -x, 2 +y, 3 -y), or -1.
+    int vr_round_tray_glow();
+    // The viewport depth range of the draw just substituted (stereo), kept
+    // with this frame's world-draw depth set-ups; the most used one's range;
+    // a log text of them all; and a new frame's count.
+    void vr_note_draw_viewport_depth(float min_z, float max_z);
+    bool vr_world_viewport_depth(float* min_z, float* max_z);
+    int vr_world_depth_kinds_text(char* out, int size);
+    void vr_world_depth_kinds_reset();
+    // The round table's rim: a flat band at its edge (game world), 576
+    // vertices, from the last vr_diorama_cylinder.
+    unsigned vr_diorama_rim(float (*out)[3], unsigned max);
     // The dark room (theatre or diorama) is being drawn this frame.
     bool vr_dark_room_active();
     // Diorama marks its openings with kTheatreHandStencil + 1, so one
@@ -324,6 +352,10 @@ namespace trlvr
     // Head frame (game units) -> this eye's D3D clip space, row vectors:
     // the headset's own frustum, for drawing with fixed-function clipping.
     bool vr_head_clip_matrix(Eye eye, float out[4][4]);
+    // The same with a near and far in metres (e.g. the scene's own, so a
+    // draw can be depth-tested against the game's depth buffer).
+    bool vr_head_clip_matrix_range(Eye eye, float near_m, float far_m,
+                                   float out[4][4]);
     bool vr_substitute_c0_for_eye(const float* in_regs16, float* out_regs16, Eye eye);
     // The draw about to be issued: depth write on, viewport depth range.
     // The other eye of the draw just substituted (stereo draws in DXVK work

@@ -30,6 +30,9 @@ namespace trlvr
     // game would show a combat reticle. style bit 0: accurate aim; bit 1:
     // the aim ray hit a surface (clear rays end at weapon range); bit 2: the
     // hit is an enemy by the retail reticle's target test.
+    // Adrenaline headshot rings: separation 1 -> 0 as they close, ready once
+    // retail's moment to fire has come (else false: not in adrenaline).
+    bool camera_timed_shot_rings(float* separation, bool* ready);
     bool camera_aim_crosshair(float head_point[3], int* style);
     // Aim tuning debug: the controller aim ray from its origin to the probed
     // impact (or 20 m out of combat), in the same head space.
@@ -106,6 +109,9 @@ namespace trlvr
     // Board view with its own heading (board_follow_lara off): the right
     // stick turns the board instead of orbiting the game camera.
     bool camera_board_owns_heading();
+    // Turn the board's heading (Euler radians) -- the round table's tray
+    // twisted by two hands.
+    void camera_board_twist(float radians);
     // Classic / shoulder: the right stick turns the camera orbit (not the
     // board's or precision aim's own heading).
     bool camera_third_person_stick_turn();
@@ -141,6 +147,13 @@ namespace trlvr
     void camera_board_pluck_update(bool active, const bool grip[2],
                                    bool claimed[2]);
     bool camera_board_pluck_held();
+    // Board mode: a grab near an animated creature (the T-Rex) holds it at
+    // the hand; after the pluck, with its claims (a hand it took is left).
+    void camera_board_creature_update(bool active, const bool grip[2],
+                                      bool claimed[2]);
+    // Board mode: 1 for Lara, 2 for an instance linked to her (+0xB8),
+    // while a god hand draws her away from her real position; else 0.
+    int camera_board_carry_visibility_class(void* instance);
     // Board mode finger flick: left hand, held = loaded, release = snap.
     void camera_board_flick_update(bool active, bool held);
     // Roomscale walk: true while Lara is walking to the player's real
@@ -148,6 +161,12 @@ namespace trlvr
     bool camera_roomscale_walk_keys(bool dir[4]);
     // Held by a pinch (not standing on a palm, where she may walk).
     bool camera_board_pluck_carried();
+    // Lara's instance position (game world, z up; her feet), false if none.
+    bool camera_lara_root(float out[3]);
+    // Board view (mode 2): the table's centre in the game world (follows
+    // Lara on the leash) and one table metre in world units.
+    bool camera_board_anchor(float out[3], float* table_units);
+    bool camera_round_table_active();
     // Developer pose tools ([developer] board_pose_debug = 1; keys read in
     // tune.cpp): 0 next finger chain, 1 finger curl on/off, 2 next curl
     // axis, 3 next / 4 previous dangle animation (board_dangle_anim);

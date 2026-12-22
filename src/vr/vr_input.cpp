@@ -214,6 +214,7 @@ namespace trlvr
         bool g_ledge_pull_right = false;
         bool g_ledge_pull_up = false;
         DWORD g_ledge_hand_keys_at = 0;   // ledge shimmy keys from the hands
+        DWORD g_menu_back_until = 0;      // Escape pulse in the menus
         DWORD g_ledge_pull_requested_at = 0;
         bool g_ledge_climb_followthrough = false;
         // Jump is tapped, not held, for a two-hand pull-up: holding it is
@@ -3430,6 +3431,11 @@ namespace trlvr
         return g_ready && g_trigger_held[left ? 0 : 1];
     }
 
+    void vr_input_menu_back_pulse()
+    {
+        g_menu_back_until = GetTickCount() + 100;
+    }
+
     bool vr_input_ledge_hand_keys()
     {
         return g_ledge_hand_keys_at &&
@@ -4357,6 +4363,8 @@ namespace trlvr
                 grab[1] && !g_gear_grip_claim[1] && g_gear_hover[1] < 0 &&
                     g_gear_handle_hover[1] < 0 };
             camera_board_pluck_update(tp_gameplay, pluck_grip, pluck_claim);
+            camera_board_creature_update(tp_gameplay, pluck_grip,
+                                         pluck_claim);
             // Y long press (light, freed in third-person immersive): the
             // board-mode finger flick on the left hand.
             camera_board_flick_update(tp_gameplay,
@@ -4812,6 +4820,11 @@ namespace trlvr
                 want[VK_RETURN] = true;
             if (digital(g_game[GameDive].handle) ||
                 digital(g_game[GamePause].handle))
+                want[VK_ESCAPE] = true;
+            // The Display page left in a level (input_labels.cpp): backed
+            // out of with Escape, as the VR B button does.
+            if (g_menu_back_until &&
+                (int)(g_menu_back_until - GetTickCount()) > 0)
                 want[VK_ESCAPE] = true;
             // Holster setup chosen in the pause menu: back out of it (Esc
             // held 100 ms every 450 ms) so placement starts in gameplay.

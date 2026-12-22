@@ -22,10 +22,10 @@ available.
 > about that.
 
 > [!NOTE]
-> **Version 0.0.10 Beta.** An early beta of the Anniversary port.
+> **Version 0.0.12 Beta.** An early beta of the Anniversary port.
 > Expect rough edges. Bug reports with logs are very welcome; see
 > [Troubleshooting](#troubleshooting). What changed is in
-> [`release/RELEASE_NOTES_0.0.10.md`](release/RELEASE_NOTES_0.0.10.md); the
+> [`release/RELEASE_NOTES_0.0.12.md`](release/RELEASE_NOTES_0.0.12.md); the
 > full feature list of the first release is in
 > [`release/RELEASE_NOTES_0.0.9.md`](release/RELEASE_NOTES_0.0.9.md).
 
@@ -197,9 +197,9 @@ place under both. The main menu shows the version and the runtime in use.
   carrying items and the grapple flick.
 - **Hardcore mode** (off by default): the view turns with Lara's body through
   flips, rolls and spins instead of staying level. Not for everyone.
-- **Holster setup in game**: Pause menu → *VR Settings* → *VR Holster Setup*
+- **Holster setup in game**: Settings panel → *Controls* → *Holster setup*
   lets you place the holsters, belt items and pouches where they suit your body.
-- **Hand calibration in game**: Pause menu → *VR Settings* → *Hand Calibration*
+- **Hand calibration in game**: Settings panel → *Controls* → *Hand calibration*
   holds Lara's hands out in front of you; move each controller into its hand
   and squeeze the grip to lock it. Then aim your pistol at a target and pull
   the trigger to set your aim. A skips a step. Fixes hands and aim that do not
@@ -224,23 +224,10 @@ place under both. The main menu shows the version and the runtime in use.
   the sticks and A / B. Every change applies at once and is saved to
   `travr.ini`: cameras, picture, body physics, god mode, theatre, diorama and
   controls.
-- **VR settings in the pause menu** (immersive controls, during a level):
-  *Display* becomes *VR Settings*, and its entries change VR options on the spot
-  and save them to `travr.ini`. Press an entry to step through its choices:
-
-  | Entry | Choices |
-  |---|---|
-  | VR Holster Setup | Place holsters, belt items and pouches |
-  | Hand Calibration | Line Lara's hands and aim up with your controllers |
-  | Theatre | Off · Cutscenes · Always |
-  | Third Person | Classic · Shoulder · Board · All |
-  | Hand Collision | Off · On · On + Body |
-  | Body | Hands · Full |
-  | Left Handed | Off · On |
-  | Hardcore Mode | Off · On |
-
-  The On/Off column on the right still shows the game's own setting; the label
-  is what counts.
+- **The pause menu is the game's own.** During a level its *Display* entries are
+  locked, because changing them rebuilds the display, which VR does not survive;
+  change them from the main menu. Backing out of the page works as usual, with
+  the VR controllers or a gamepad.
 - **Five languages**: the mod's own text follows the game's language (English,
   French, German, Italian, Spanish).
 

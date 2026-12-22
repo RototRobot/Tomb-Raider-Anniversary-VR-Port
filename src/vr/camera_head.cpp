@@ -34,6 +34,8 @@
 // ray is placed in Camera::targetFocusPoint before the game's own targeting
 // update, so its weapon-range and collision code remains authoritative.
 #include "camera_head.h"
+#include <windows.h>
+#include <tlhelp32.h>
 #include "hud_capture.h"
 #include "gaze_target.h"
 #include "godmode/board_leash.h"
@@ -53,6 +55,8 @@
 #include "ui_space.h"
 #include "vr_math.h"
 #include "vr_input.h"
+#include "vr_submit.h"
+#include "xr_runtime.h"
 #include "vr_session.h"
 #include "water_waves.h"
 
@@ -515,6 +519,26 @@ namespace trlvr
         PFN_ProjectSprite g_project_sprite = nullptr;
         DWORD g_posed_view_tick = 0;
         bool g_block_combat_reticle = false;
+        // The timed (adrenaline headshot) rings (user report 2026-12-15: the
+        // circles that come together to time a shot on the bear / T-Rex
+        // never showed -- the retail reticle is blocked). In
+        // playerDrawCombatReticle (0x005A8660) they are their own branch:
+        // [player +0x52C] bit 0x200000 or 0x10000000 (adrenaline) and a
+        // target object (arg 7). Progress is [[player +0x628] +0x18]: 1.0
+        // shows sprites 0x2B/0x2C, at or above the weapon's threshold
+        // ([cfg +0x384 / 0x3D4 / 0x3FC / 0x3AC by [player +0x3E1]] +8)
+        // 0x2F/0x30, below it 0x2D/0x2E plus a UI flag -- the moment to
+        // fire. (Args 5 / 6 are the ordinary lock-on animation: the first
+        // build drew rings on every lock-on, user test 2026-12-15.)
+        // Log 2026-12-15 (T-Rex): +0x18 sits at 0 through the slow motion
+        // and runs 0.4 -> 6.6 past the threshold (2.0) for ~0.3 s at the
+        // sound cue -- the moment to fire (sprites 0x2F/0x30). The rings'
+        // spread is 0x0055E150: 1 - [+0x1C] / [+0x20], which retail turns
+        // into their angle apart ([cfg +0x20] x it + [cfg +0x1C], deg).
+        float g_timed_progress = 0.0f;
+        float g_timed_threshold = 0.0f;
+        float g_timed_spread = 1.0f;
+        DWORD g_timed_rings_time = 0;
         DWORD g_combat_reticle_time = 0;
         bool g_combat_reticle_accurate = false;
         // The world point retail would have put its lock-on reticle on
@@ -721,6 +745,26 @@ namespace trlvr
         unsigned g_hand_cpu_allocations[2]{};
         unsigned g_hand_vb_allocation_reports = 0;
         int g_current_hand_cpu_draw = -1;
+        // Diorama (ported from Legend, user 2026-12-15: Lara carried out of
+        // the box stopped rendering): her carried draws are tagged like the
+        // third-person hands (2/3), so the box's dark surround leaves her
+        // pixels and she is drawn in front of the hidden board world outside
+        // the box. Never a hand index: readers keep 0/1 (first person) and
+        // 2/3 (hands) apart from it.
+        const int kCarriedLaraDraw = 4;
+        int carried_lara_draw_tag(bool carried)
+        {
+            if (!carried || !vr_diorama_active())
+                return g_current_hand_cpu_draw;
+            static bool reported = false;
+            if (!reported)
+            {
+                reported = true;
+                log("diorama: carried Lara drawn over the box's dark "
+                    "surround");
+            }
+            return kCarriedLaraDraw;
+        }
         int g_current_gpu_hand_draw = -1;
         unsigned g_hand_vb_report_frames = 0;
         unsigned g_hand_vb_last_report_mark = ~0u;
@@ -7885,9 +7929,1202 @@ namespace trlvr
         Mat4 gun_tilt_world(const char* name, const Mat4& controller,
                             bool left_hand);
 
+        // Creature research for a board-mode pick-up beyond Lara (user
+        // 2026-12-16: the T-Rex). Every instance whose transforms retail
+        // rebuilds passes here: each new one is logged once (object name,
+        // position, heading, segments, how far its segments reach, distance
+        // from Lara); a creature (any name not one of Lara's, her weapons'
+        // or a pickup's -- the log says which) near Lara gets its first
+        // 0x300 bytes dumped when first seen and again 4 s and 8 s later,
+        // so its state, health and AI fields show as the bytes that change.
+        // Read-only.
+        void creature_research(void* instance)
+        {
+            struct Seen
+            {
+                void* inst;
+                DWORD first;            // the last dump, or first sight
+                int dumps;
+                unsigned frames;
+                void* object;
+            };
+            static Seen seen[96];
+            static int seen_count = 0;
+            static unsigned logged = 0;
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(instance);
+                void* lara = *reinterpret_cast<void**>(kPlayerInstance);
+                if (!inst || inst == lara)
+                    return;
+                unsigned char* object = *reinterpret_cast<unsigned char**>(
+                    inst + kOffInstanceObject);
+                const char* name = object ? *reinterpret_cast<const char**>(
+                    object + kOffObjectName) : nullptr;
+                if (!name)
+                    return;
+                int slot = -1;
+                for (int i = 0; i < seen_count; ++i)
+                    if (seen[i].inst == instance)
+                    {
+                        // Instances are reused across levels: a new object
+                        // in the same place is a new instance.
+                        if (seen[i].object != object)
+                        {
+                            seen[i] = seen[--seen_count];
+                            break;
+                        }
+                        slot = i;
+                        break;
+                    }
+                const DWORD now = GetTickCount();
+                const float* pos = reinterpret_cast<const float*>(inst + 0x10);
+                float lara_pos[3] = { 0.0f, 0.0f, 0.0f };
+                if (lara)
+                    memcpy(lara_pos, static_cast<unsigned char*>(lara) + 0x10,
+                           sizeof(lara_pos));
+                const float dx = pos[0] - lara_pos[0];
+                const float dy = pos[1] - lara_pos[1];
+                const float dz = pos[2] - lara_pos[2];
+                const float dist = sqrtf(dx * dx + dy * dy + dz * dz);
+                if (slot < 0)
+                {
+                    if (seen_count >= 96 || logged >= 400)
+                        return;
+                    slot = seen_count++;
+                    seen[slot] = { instance, now, 0, 0, object };
+                    ++logged;
+                    const int segments = instance_segment_count(inst,
+                                                                nullptr);
+                    const float* matrices = *reinterpret_cast<float**>(
+                        inst + kOffInstanceMatrices);
+                    float reach = 0.0f, low = 0.0f, high = 0.0f;
+                    if (matrices && segments > 0 && segments < 200)
+                    {
+                        low = high = matrices[14] - pos[2];
+                        for (int sgi = 0; sgi < segments; ++sgi)
+                        {
+                            const float* m = matrices + sgi * 16;
+                            const float ex = m[12] - pos[0];
+                            const float ey = m[13] - pos[1];
+                            const float ez = m[14] - pos[2];
+                            reach = fmaxf(reach,
+                                          sqrtf(ex * ex + ey * ey + ez * ez));
+                            low = fminf(low, ez);
+                            high = fmaxf(high, ez);
+                        }
+                    }
+                    log("creature: new instance %p '%s' (object %p) at (%.0f, "
+                        "%.0f, %.0f) heading %.2f, %d segments reaching %.0f "
+                        "(z %.0f..%.0f), %.0f from Lara", instance, name,
+                        object, pos[0], pos[1], pos[2],
+                        *reinterpret_cast<const float*>(inst +
+                                                        kOffInstanceHeading),
+                        segments, reach, low, high, dist);
+                }
+                Seen& s = seen[slot];
+                ++s.frames;
+                // A creature near Lara: bytes now and twice more.
+                const bool animated = instance_segment_count(inst, nullptr) > 6;
+                if (!animated || dist > 6000.0f || s.dumps >= 6 ||
+                    (s.dumps > 0 && now - s.first < 4000u))
+                    return;
+                ++s.dumps;
+                s.first = now;
+                log("creature: '%s' %p dump %d (%u builds so far, %.0f from "
+                    "Lara, at %.0f %.0f %.0f):", name, instance, s.dumps,
+                    s.frames, dist, pos[0], pos[1], pos[2]);
+                for (int row = 0; row < 0x300; row += 32)
+                {
+                    const unsigned* w = reinterpret_cast<const unsigned*>(
+                        inst + row);
+                    log("  +%03X %08X %08X %08X %08X %08X %08X %08X %08X",
+                        row, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]);
+                }
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+
+        // Board-mode creature pick-up (user 2026-12-16: the T-Rex): any
+        // animated instance but Lara's own (more than 10 segments) is a
+        // candidate; a grab near one of its bones holds it at the hand --
+        // its position written before retail builds its transforms, so it
+        // goes on animating (and struggling) in the hand; letting go hands
+        // it back to the game where it was put.
+        struct CreatureCandidate
+        {
+            void* inst;
+            DWORD seen;
+        };
+        CreatureCandidate g_creatures[16]{};
+        // Picking up creatures in board mode (T-Rex): parked 2026-12-16 at
+        // the user's request -- the scruff dangle (fix118-121) didn't look
+        // right yet. true brings back the grab, the hang and the research.
+        constexpr bool kCreatureGrabEnabled = false;
+
+        struct CreatureHold
+        {
+            void* inst = nullptr;
+            int hand = -1;
+            float offset[3]{};
+            float target[3]{};
+            bool target_ok = false;
+            char name[48]{};
+            void* object = nullptr;
+            // Its process function (+0x20C: the instance loop at 0x456960
+            // calls it each frame, skipping null) -- the AI, movement and
+            // animation -- parked while held.
+            void* process = nullptr;
+            // +0x208: called per body by the loop at 0x54BAEA (physics,
+            // gravity) -- parked too (fix107 parked only +0x20C and the
+            // T-Rex still fell back and attacked).
+            void* physics = nullptr;
+            unsigned reparks = 0;
+            float drift = 0.0f;
+            DWORD report = 0;
+            bool watching = false;
+            // +0xAC bit 0x40: the instance's physics component (vtable
+            // 0x654758, update 0x4BF830) skips itself -- root motion and
+            // gravity stop writing the position (fix109 watch: ~700 writes
+            // a hold through 0x4BF2C0). Whether it was set before the grab.
+            bool had_no_physics = false;
+            // Let go: it falls (still parked) to the floor below before the
+            // game takes it back (fix110: left in the air, it never
+            // recovered -- the enemy has no fall of its own).
+            bool falling = false;
+            float fall_speed = 0.0f;     // units a second, downward
+            float floor_z = 0.0f;
+            float pick_z = 0.0f;         // where it stood when taken
+            DWORD fall_at = 0;
+            // Builds of its bones by the game (detour count): when the game
+            // stops building it while parked, the hold builds it itself so
+            // its animation shows.
+            unsigned builds = 0;
+            unsigned builds_seen = 0;
+            unsigned self_builds = 0;
+            // TEMPORARY animation test (user 2026-12-16: find a "hanging"
+            // animation to play while carried): while held, each of its
+            // animations loops in turn, 4 s each; the holding hand's stick
+            // flicked right/left steps; a panel shows the number.
+            int test_anim = -1;
+            int test_count = 0;
+            DWORD test_at = 0;
+            bool stick_was = false;
+            int test_frame_logged = -1;
+            int test_procs = 0;
+            float test_shape = 0.0f;
+            unsigned short test_flags = 0;
+            DWORD test_frame_log_at = 0;
+        };
+        const unsigned kOffInstanceFlagsAC = 0xAC;
+        const unsigned kNoPhysicsComponent = 0x40;
+        const unsigned kOffInstanceProcess = 0x20C;
+
+        // Research (fix109): a hardware write watchpoint on a held
+        // creature's position z, on every thread, to name the game code that
+        // keeps moving it (fix108: 2000-5000 units back each frame when
+        // lifted, with +0x208/+0x20C parked). Writers are counted by EIP
+        // (the instruction after the write) and the caller's return address.
+        struct WatchHit
+        {
+            DWORD eip;
+            DWORD ret;
+            LONG count;
+        };
+        WatchHit g_watch_hits[24];
+        volatile LONG g_watch_hit_count = 0;
+        PVOID g_watch_veh = nullptr;
+        uintptr_t g_watch_self_lo = 0, g_watch_self_hi = 0;
+
+        LONG CALLBACK watch_handler(EXCEPTION_POINTERS* info)
+        {
+            if (info->ExceptionRecord->ExceptionCode != EXCEPTION_SINGLE_STEP ||
+                !(info->ContextRecord->Dr6 & 1))
+                return EXCEPTION_CONTINUE_SEARCH;
+            CONTEXT* c = info->ContextRecord;
+            c->Dr6 = 0;
+            const DWORD eip = c->Eip;
+            if (eip >= g_watch_self_lo && eip < g_watch_self_hi)
+                return EXCEPTION_CONTINUE_EXECUTION;
+            DWORD ret = 0;
+            __try
+            {
+                ret = *reinterpret_cast<const DWORD*>(c->Ebp + 4);
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            const LONG n = g_watch_hit_count;
+            for (LONG i = 0; i < n && i < 24; ++i)
+                if (g_watch_hits[i].eip == eip && g_watch_hits[i].ret == ret)
+                {
+                    InterlockedIncrement(&g_watch_hits[i].count);
+                    return EXCEPTION_CONTINUE_EXECUTION;
+                }
+            const LONG slot = InterlockedIncrement(&g_watch_hit_count) - 1;
+            if (slot < 24)
+                g_watch_hits[slot] = { eip, ret, 1 };
+            return EXCEPTION_CONTINUE_EXECUTION;
+        }
+
+        struct WatchJob
+        {
+            uintptr_t address;
+            DWORD caller;
+            int threads;
+        };
+
+        DWORD WINAPI watch_apply(void* param)
+        {
+            WatchJob* job = static_cast<WatchJob*>(param);
+            HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+            if (snap == INVALID_HANDLE_VALUE)
+                return 0;
+            THREADENTRY32 te{ sizeof(te) };
+            const DWORD pid = GetCurrentProcessId();
+            const DWORD self = GetCurrentThreadId();
+            for (BOOL more = Thread32First(snap, &te); more;
+                 more = Thread32Next(snap, &te))
+            {
+                if (te.th32OwnerProcessID != pid || te.th32ThreadID == self)
+                    continue;
+                HANDLE t = OpenThread(THREAD_GET_CONTEXT | THREAD_SET_CONTEXT |
+                                      THREAD_SUSPEND_RESUME, FALSE,
+                                      te.th32ThreadID);
+                if (!t)
+                    continue;
+                if (SuspendThread(t) != (DWORD)-1)
+                {
+                    CONTEXT c{};
+                    c.ContextFlags = CONTEXT_DEBUG_REGISTERS;
+                    if (GetThreadContext(t, &c))
+                    {
+                        if (job->address)
+                        {
+                            c.Dr0 = static_cast<DWORD>(job->address);
+                            // L0, write-only, 4 bytes.
+                            c.Dr7 = (c.Dr7 & ~0x000F0003u) | 0x000D0001u;
+                        }
+                        else
+                        {
+                            c.Dr0 = 0;
+                            c.Dr7 &= ~0x000F0003u;
+                        }
+                        if (SetThreadContext(t, &c))
+                            ++job->threads;
+                    }
+                    ResumeThread(t);
+                }
+                CloseHandle(t);
+            }
+            CloseHandle(snap);
+            return 0;
+        }
+
+        int watch_set(uintptr_t address)
+        {
+            if (!g_watch_veh)
+            {
+                HMODULE self = nullptr;
+                GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS |
+                    GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                    reinterpret_cast<LPCSTR>(&watch_handler), &self);
+                const unsigned char* b =
+                    reinterpret_cast<const unsigned char*>(self);
+                if (b)
+                {
+                    const IMAGE_NT_HEADERS* nt =
+                        reinterpret_cast<const IMAGE_NT_HEADERS*>(
+                            b + reinterpret_cast<const IMAGE_DOS_HEADER*>(b)
+                                    ->e_lfanew);
+                    g_watch_self_lo = reinterpret_cast<uintptr_t>(b);
+                    g_watch_self_hi = g_watch_self_lo +
+                                      nt->OptionalHeader.SizeOfImage;
+                }
+                g_watch_veh = AddVectoredExceptionHandler(1, &watch_handler);
+            }
+            WatchJob job{ address, GetCurrentThreadId(), 0 };
+            HANDLE t = CreateThread(nullptr, 0, &watch_apply, &job, 0,
+                                    nullptr);
+            if (t)
+            {
+                WaitForSingleObject(t, 2000);
+                CloseHandle(t);
+            }
+            return job.threads;
+        }
+
+        void watch_report(const char* name)
+        {
+            const LONG n = g_watch_hit_count < 24 ? g_watch_hit_count : 24;
+            log("creature watch: %ld writers of '%s' position z (outside the "
+                "mod):", g_watch_hit_count, name);
+            for (LONG i = 0; i < n; ++i)
+                log("  write before %08X (caller %08X) x%ld",
+                    g_watch_hits[i].eip, g_watch_hits[i].ret,
+                    g_watch_hits[i].count);
+        }
+        const unsigned kOffInstancePhysics = 0x208;
+        CreatureHold g_creature_hold;
+
+        void creature_note(void* instance)
+        {
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(instance);
+                void* lara = *reinterpret_cast<void**>(kPlayerInstance);
+                if (!inst || inst == lara)
+                    return;
+                unsigned char* object = *reinterpret_cast<unsigned char**>(
+                    inst + kOffInstanceObject);
+                const char* name = object ? *reinterpret_cast<const char**>(
+                    object + kOffObjectName) : nullptr;
+                if (!name || strncmp(name, "frontend", 8) == 0 ||
+                    strstr(name, "lara"))
+                    return;
+                if (instance_segment_count(inst, nullptr) <= 10)
+                    return;
+                const DWORD now = GetTickCount();
+                int slot = -1;
+                for (int i = 0; i < 16; ++i)
+                    if (g_creatures[i].inst == instance)
+                    {
+                        slot = i;
+                        break;
+                    }
+                if (slot < 0)
+                    for (int i = 0; i < 16; ++i)
+                        if (!g_creatures[i].inst ||
+                            now - g_creatures[i].seen > 2000)
+                        {
+                            slot = i;
+                            break;
+                        }
+                if (slot >= 0)
+                    g_creatures[slot] = { instance, now };
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+
+        // Carried by the scruff (user 2026-12-16, with a photo of a toy
+        // dinosaur held by the back of its neck): a neck bone is pinned to
+        // the pinch; the body hangs from it as a pendulum, at rest tilted so
+        // shoulder -> pelvis is 30 degrees off vertical, swinging gently as
+        // the hand moves (as Lara's pick-up); the legs and tail each hang
+        // straight down as their own looser pendulums, the little arms with
+        // a smaller sway, and the head hangs on from the grab point, held
+        // tilted down by a spring, with a small swing. Nothing moves on its
+        // own: every sway comes from the hand. Bones are grouped once per
+        // model from the hierarchy: pelvis (root) -> legs (below the hips),
+        // tail (behind), spine (in front) -> the first branching spine bone
+        // (chest) -> its furthest-reaching child = neck, the others = arms.
+        enum ScruffGroup { kBody, kTail, kHead, kLegA, kLegB, kArmA, kArmB,
+                           kScruffGroups };
+        struct Bob
+        {
+            float p[3]{};
+            float prev[3]{};
+        };
+        struct Scruff
+        {
+            void* inst = nullptr;
+            void* model = nullptr;
+            int count = 0;
+            int virtuals = 0;
+            int root = 0;
+            int grab = -1;              // neck bone pinned to the hand
+            int chest = -1;
+            int hub = -1;               // where legs and tail meet
+            float forward_sign = 1.0f;
+            int parent[256]{};
+            int order[256]{};
+            int group[256]{};
+            int chain_root[kScruffGroups]{};
+            int chain_tip[kScruffGroups]{};
+            float base[320][16]{};      // pose when taken, minus its position
+            bool base_ok = false;
+            Bob bob[kScruffGroups];     // kBody: the pelvis; others: tips
+            bool bobs_ok = false;
+            Mat4 tilt;                  // the hanging rest tilt about the grab
+            float forward[3]{};         // its facing, level
+            DWORD at = 0;
+            DWORD report = 0;
+        };
+        Scruff g_scruff;
+
+        unsigned char* creature_model(unsigned char* inst)
+        {
+            unsigned char* object = *reinterpret_cast<unsigned char**>(
+                inst + kOffInstanceObject);
+            if (!object)
+                return nullptr;
+            unsigned char** models = *reinterpret_cast<unsigned char***>(
+                object + kOffObjectModelList);
+            const int nmodels = *reinterpret_cast<short*>(
+                object + kOffObjectNumModels);
+            int index = *reinterpret_cast<signed char*>(
+                inst + kOffCurrentRenderModel);
+            if (index < 0 || index >= nmodels)
+                index = *reinterpret_cast<signed char*>(
+                    inst + kOffCurrentBaseModel);
+            if (!models || index < 0 || index >= nmodels)
+                return nullptr;
+            return models[index];
+        }
+
+        void vec_norm(float* v)
+        {
+            const float l = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+            if (l > 1e-6f)
+                for (int k = 0; k < 3; ++k)
+                    v[k] /= l;
+        }
+
+        // A point through a row-vector transform.
+        void xform_point(const Mat4& m, const float* p, float* out)
+        {
+            for (int c = 0; c < 3; ++c)
+                out[c] = p[0] * m.m[0][c] + p[1] * m.m[1][c] +
+                         p[2] * m.m[2][c] + m.m[3][c];
+        }
+
+        // Groups the skeleton (once per model), from its end points: the
+        // feet (lowest bones, split by side) give the legs, up to where the
+        // two legs meet; the two horizontal extremes are the tail tip and
+        // the snout -- the head end being the side with more bones (jaw,
+        // arms); the tail runs from the tip back to the branch it hangs
+        // off; on the path from that hub to the snout, the last bone that
+        // branches off another limb is the chest (the branches are the
+        // arms) and the grab is 60% of the way from it to the snout.
+        bool scruff_group(const ModelSegment* segments, int count)
+        {
+            Scruff& g = g_scruff;
+            float bind[256][3];
+            int children[256][8];
+            int nchild[256]{};
+            g.root = -1;
+            for (int s = 0; s < count; ++s)
+            {
+                int p = segments[s].parent;
+                if (p < 0 || p >= count || p == s)
+                    p = -1;
+                g.parent[s] = p;
+                if (p < 0 && g.root < 0)
+                    g.root = s;
+                if (p >= 0 && nchild[p] < 8)
+                    children[p][nchild[p]++] = s;
+                if (!bind_joint_position(segments, count, s, bind[s]))
+                    bind[s][0] = bind[s][1] = bind[s][2] = 0.0f;
+            }
+            if (g.root < 0)
+            {
+                log("creature scruff: no root bone");
+                return false;
+            }
+            int placed = 0;
+            bool done[256]{};
+            for (int pass = 0; pass < count && placed < count; ++pass)
+                for (int s = 0; s < count; ++s)
+                    if (!done[s] && (g.parent[s] < 0 || done[g.parent[s]]))
+                    {
+                        done[s] = true;
+                        g.order[placed++] = s;
+                    }
+            for (int s = 0; s < count; ++s)
+                if (!done[s])
+                    g.order[placed++] = s;
+            auto is_ancestor = [&](int a, int s) {
+                for (int guard = 0; s >= 0 && guard < count; ++guard)
+                {
+                    if (s == a)
+                        return true;
+                    s = g.parent[s];
+                }
+                return false;
+            };
+            auto common = [&](int a, int b) {
+                for (int guard = 0; a >= 0 && guard < count; ++guard)
+                {
+                    if (is_ancestor(a, b))
+                        return a;
+                    a = g.parent[a];
+                }
+                return g.root;
+            };
+            // The child of `top` on the way down to `s`.
+            auto child_toward = [&](int top, int s) {
+                for (int guard = 0; s >= 0 && guard < count; ++guard)
+                {
+                    if (g.parent[s] == top)
+                        return s;
+                    s = g.parent[s];
+                }
+                return -1;
+            };
+            float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f };
+            for (int s = 0; s < count; ++s)
+                for (int k = 0; k < 3; ++k)
+                {
+                    lo[k] = fminf(lo[k], bind[s][k]);
+                    hi[k] = fmaxf(hi[k], bind[s][k]);
+                }
+            const int lng = (hi[0] - lo[0]) >= (hi[1] - lo[1]) ? 0 : 1;
+            const int lat = 1 - lng;
+            const float height = fmaxf(hi[2] - lo[2], 1.0f);
+            const float* r0 = bind[g.root];
+            for (int s = 0; s < count; ++s)
+                g.group[s] = kBody;
+            for (int k = 0; k < kScruffGroups; ++k)
+                g.chain_root[k] = g.chain_tip[k] = -1;
+            auto mark = [&](int top, int grp) {
+                int stack[256];
+                int sp = 0;
+                stack[sp++] = top;
+                while (sp)
+                {
+                    const int s = stack[--sp];
+                    g.group[s] = grp;
+                    for (int c = 0; c < nchild[s] && sp < 256; ++c)
+                        stack[sp++] = children[s][c];
+                }
+                g.chain_root[grp] = top;
+            };
+            // Feet: the lowest bone on each side.
+            int foot[2] = { -1, -1 };
+            for (int s = 0; s < count; ++s)
+            {
+                if (s == g.root || bind[s][2] > lo[2] + 0.15f * height)
+                    continue;
+                const int side = bind[s][lat] >= r0[lat] ? 0 : 1;
+                if (foot[side] < 0 || bind[s][2] < bind[foot[side]][2])
+                    foot[side] = s;
+            }
+            // Each leg: up from its foot while the branch stays short along
+            // the body (never taking in the tail or the neck).
+            float span_lo[256], span_hi[256];
+            for (int s = 0; s < count; ++s)
+                span_lo[s] = span_hi[s] = bind[s][lng];
+            for (int i = count - 1; i >= 0; --i)
+            {
+                const int s = g.order[i];
+                const int p = g.parent[s];
+                if (p >= 0)
+                {
+                    span_lo[p] = fminf(span_lo[p], span_lo[s]);
+                    span_hi[p] = fmaxf(span_hi[p], span_hi[s]);
+                }
+            }
+            const float length = fmaxf(hi[lng] - lo[lng], 1.0f);
+            int hub = g.root;
+            int leg_top[2] = { -1, -1 };
+            for (int side = 0; side < 2; ++side)
+            {
+                if (foot[side] < 0)
+                    continue;
+                int top = foot[side];
+                for (int guard = 0; guard < count; ++guard)
+                {
+                    const int p = g.parent[top];
+                    if (p < 0 || span_hi[p] - span_lo[p] > 0.35f * length ||
+                        (foot[1 - side] >= 0 && is_ancestor(p, foot[1 - side])))
+                        break;
+                    top = p;
+                }
+                leg_top[side] = top;
+            }
+            for (int side = 0; side < 2; ++side)
+                if (leg_top[side] >= 0 && leg_top[side] != g.root)
+                {
+                    mark(leg_top[side], side ? kLegB : kLegA);
+                    hub = g.parent[leg_top[side]] >= 0
+                          ? g.parent[leg_top[side]] : hub;
+                }
+            (void)child_toward;
+            for (int s = 0; s < count; ++s)
+                log("  bone %2d parent %2d kids %d at (%6.0f %6.0f %6.0f) "
+                    "group %d", s, g.parent[s], nchild[s], bind[s][0],
+                    bind[s][1], bind[s][2], g.group[s]);
+            log("creature scruff: feet %d/%d, legs from %d/%d, hub %d", foot[0],
+                foot[1], leg_top[0], leg_top[1], hub);
+            // The two horizontal extremes, outside the legs.
+            int ext[2] = { -1, -1 };
+            for (int s = 0; s < count; ++s)
+            {
+                if (g.group[s] != kBody)
+                    continue;
+                const float d = bind[s][lng] - r0[lng];
+                const int e = d >= 0.0f ? 1 : 0;
+                if (ext[e] < 0 || fabsf(d) > fabsf(bind[ext[e]][lng] -
+                                                   r0[lng]))
+                    ext[e] = s;
+            }
+            if (ext[0] < 0 || ext[1] < 0)
+            {
+                log("creature scruff: no head/tail ends found");
+                return false;
+            }
+            int sub[256]{};
+            for (int i = count - 1; i >= 0; --i)
+            {
+                const int s = g.order[i];
+                ++sub[s];
+                if (g.parent[s] >= 0)
+                    sub[g.parent[s]] += sub[s];
+            }
+            // The head end: the extreme with bones branching off its way
+            // (arms, jaw); the tail is one plain chain.
+            int side_bones[2] = { 0, 0 };
+            {
+                const int meet = common(ext[0], ext[1]);
+                for (int e = 0; e < 2; ++e)
+                {
+                    int prev = ext[e];
+                    for (int s = g.parent[prev], guard = 0;
+                         s >= 0 && s != meet && guard < count;
+                         prev = s, s = g.parent[s], ++guard)
+                        for (int c = 0; c < nchild[s]; ++c)
+                        {
+                            const int ch = children[s][c];
+                            if (ch != prev && g.group[ch] == kBody)
+                                side_bones[e] += sub[ch];
+                        }
+                }
+            }
+            const int head_end = side_bones[1] >= side_bones[0] ? 1 : 0;
+            const int snout = ext[head_end];
+            const int tail_tip = ext[1 - head_end];
+            g.forward_sign = head_end ? 1.0f : -1.0f;
+            // The tail: from the branch the tip hangs off.
+            {
+                const int meet = common(tail_tip, snout);
+                int top = child_toward(meet, tail_tip);
+                // Up from the tip to the last single-child run.
+                int s = tail_tip;
+                for (int guard = 0; guard < count; ++guard)
+                {
+                    const int p = g.parent[s];
+                    if (p < 0 || nchild[p] != 1 || p == meet)
+                        break;
+                    s = p;
+                }
+                if (top < 0 || (s != tail_tip && is_ancestor(top, s)))
+                    top = s;
+                mark(top, kTail);
+            }
+            // Hub to snout: the chest, the arms, the neck.
+            int path[256];
+            int np = 0;
+            for (int s = snout; s >= 0 && np < 256; s = g.parent[s])
+            {
+                path[np++] = s;
+                if (s == hub)
+                    break;
+            }
+            // path[np-1] = hub ... path[0] = snout. The chest: the bone
+            // nearest the snout that has an untaken branch off the path of
+            // 2+ bones (an arm), before the skull.
+            // The chest: the bone on the way with the most bones branching
+            // off it (the arms), not counting the last two (jaw).
+            int chest_at = -1, chest_side = 0;
+            for (int i = np - 1; i >= 3; --i)
+            {
+                const int s = path[i];
+                int side = 0;
+                for (int c = 0; c < nchild[s]; ++c)
+                {
+                    const int ch = children[s][c];
+                    if (ch != path[i - 1] && g.group[ch] == kBody)
+                        side += sub[ch];
+                }
+                if (side > chest_side)
+                {
+                    chest_side = side;
+                    chest_at = i;
+                }
+            }
+            if (chest_at < 0)
+                chest_at = np - 1;
+            g.chest = path[chest_at];
+            {
+                // Its two biggest side branches are the arms.
+                int best[2] = { -1, -1 };
+                const int s = g.chest;
+                for (int c = 0; c < nchild[s]; ++c)
+                {
+                    const int ch = children[s][c];
+                    if (chest_at < 1 || ch == path[chest_at - 1] ||
+                        g.group[ch] != kBody)
+                        continue;
+                    if (best[0] < 0 || sub[ch] > sub[best[0]])
+                    {
+                        best[1] = best[0];
+                        best[0] = ch;
+                    }
+                    else if (best[1] < 0 || sub[ch] > sub[best[1]])
+                        best[1] = ch;
+                }
+                if (best[0] >= 0)
+                    mark(best[0], kArmA);
+                if (best[1] >= 0)
+                    mark(best[1], kArmB);
+            }
+            const int gi = chest_at - ((chest_at * 6 + 5) / 10);
+            g.grab = path[gi > 0 ? gi : 1 <= chest_at ? 1 : 0];
+            g.group[g.grab] = kHead;
+            mark(g.grab, kHead);
+            // Each chain's tip: its bone furthest from its root.
+            for (int k = 1; k < kScruffGroups; ++k)
+            {
+                const int r = k == kHead ? g.grab : g.chain_root[k];
+                if (r < 0)
+                    continue;
+                float best = -1.0f;
+                for (int s = 0; s < count; ++s)
+                    if (g.group[s] == k)
+                    {
+                        float d = 0.0f;
+                        for (int a = 0; a < 3; ++a)
+                            d += (bind[s][a] - bind[r][a]) *
+                                 (bind[s][a] - bind[r][a]);
+                        if (d > best)
+                        {
+                            best = d;
+                            g.chain_tip[k] = s;
+                        }
+                    }
+            }
+            g.hub = hub;
+            int sizes[kScruffGroups]{};
+            for (int s = 0; s < count; ++s)
+                ++sizes[g.group[s]];
+            log("creature scruff: %d bones, root %d, hub %d, feet %d/%d, "
+                "tail tip %d, snout %d (head end %c%c, %d vs %d bones), chest "
+                "%d, grab %d; body %d, tail %d (from %d), head %d, legs %d/%d "
+                "(from %d/%d), arms %d/%d (from %d/%d)", count, g.root, hub,
+                foot[0], foot[1], tail_tip, snout, head_end ? '+' : '-',
+                lng ? 'y' : 'x', side_bones[1], side_bones[0], g.chest,
+                g.grab, sizes[kBody], sizes[kTail], g.chain_root[kTail],
+                sizes[kHead], sizes[kLegA], sizes[kLegB], g.chain_root[kLegA],
+                g.chain_root[kLegB], sizes[kArmA], sizes[kArmB],
+                g.chain_root[kArmA], g.chain_root[kArmB]);
+            for (int s = 0; s < count; ++s)
+                log("  bone %2d group %d", s, g.group[s]);
+            return true;
+        }
+
+        bool scruff_begin(void* instance)
+        {
+            Scruff& g = g_scruff;
+            g.base_ok = false;
+            g.bobs_ok = false;
+            g.inst = nullptr;
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(instance);
+                unsigned char* model = creature_model(inst);
+                if (!model)
+                    return false;
+                const int count = *reinterpret_cast<const int*>(
+                    model + kOffModelNumSegments);
+                const int virtuals = *reinterpret_cast<const int*>(
+                    model + kOffModelNumVirtSegments);
+                const ModelSegment* segments =
+                    *reinterpret_cast<ModelSegment* const*>(
+                        model + kOffModelSegments);
+                const float* matrices = *reinterpret_cast<float* const*>(
+                    inst + kOffInstanceMatrices);
+                if (!segments || !matrices || count < 4 || count > 256 ||
+                    virtuals < 0 || count + virtuals > 320)
+                {
+                    log("creature scruff: skeleton size %d + %d", count,
+                        virtuals);
+                    return false;
+                }
+                if (g.model != model)
+                {
+                    g.model = model;
+                    g.count = count;
+                    g.virtuals = virtuals;
+                    g.grab = -1;
+                    if (!scruff_group(segments, count))
+                    {
+                        g.model = nullptr;
+                        return false;
+                    }
+                }
+                const float* pos = reinterpret_cast<const float*>(inst + 0x10);
+                for (int s = 0; s < count + virtuals; ++s)
+                {
+                    memcpy(g.base[s], matrices + s * 16, sizeof(g.base[s]));
+                    for (int k = 0; k < 3; ++k)
+                        g.base[s][12 + k] -= pos[k];
+                }
+                // The rest tilt: about the grab, shoulder -> pelvis turned to
+                // 30 degrees off straight down (towards the tail).
+                const float* grab = g.base[g.grab] + 12;
+                const float* pelvis = g.base[g.hub >= 0 ? g.hub : g.root] + 12;
+                const int shoulder_bone = g.chest >= 0 ? g.chest : g.grab;
+                const float* shoulder = g.base[shoulder_bone] + 12;
+                float spine[3] = { pelvis[0] - shoulder[0],
+                                   pelvis[1] - shoulder[1],
+                                   pelvis[2] - shoulder[2] };
+                float level[3] = { spine[0], spine[1], 0.0f };
+                vec_norm(level);
+                g.forward[0] = -level[0];
+                g.forward[1] = -level[1];
+                g.forward[2] = 0.0f;
+                const float tilt = 30.0f * 3.14159265f / 180.0f;
+                float want[3] = { level[0] * sinf(tilt), level[1] * sinf(tilt),
+                                  -cosf(tilt) };
+                vec_norm(spine);
+                g.tilt = translation(-grab[0], -grab[1], -grab[2]) *
+                         rotation_between(spine, want);
+                (void)pelvis;
+                g.at = GetTickCount();
+                g.inst = instance;
+                g.base_ok = true;
+                return true;
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+                g.model = nullptr;
+                log("creature scruff: fault reading the skeleton");
+                return false;
+            }
+        }
+
+        void scruff_end()
+        {
+            g_scruff.base_ok = false;
+            g_scruff.bobs_ok = false;
+            g_scruff.inst = nullptr;
+        }
+
+        bool scruff_active()
+        {
+            return g_scruff.base_ok;
+        }
+
+        // A bob on a rod of `length` from `pivot`, damped, its "gravity"
+        // pulling along `rest` (straight down for the limbs; the tilted
+        // hang for the body, down-forward for the head), so it settles there
+        // and swings about it as the pivot moves.
+        void bob_step(Bob& b, const float* pivot, float length,
+                      const float* rest, float pull, float damping,
+                      float gravity, float dt, float max_angle)
+        {
+            const float keep = expf(-damping * dt);
+            float next[3];
+            for (int k = 0; k < 3; ++k)
+            {
+                const float acc = rest[k] * gravity * pull;
+                next[k] = b.p[k] + (b.p[k] - b.prev[k]) * keep + acc * dt * dt;
+            }
+            float d[3] = { next[0] - pivot[0], next[1] - pivot[1],
+                           next[2] - pivot[2] };
+            const float l = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (l > 1e-4f)
+                for (int k = 0; k < 3; ++k)
+                    next[k] = pivot[k] + d[k] * (length / l);
+            // No further than max_angle from its rest: stopped there.
+            for (int k = 0; k < 3; ++k)
+                d[k] = next[k] - pivot[k];
+            vec_norm(d);
+            const float c = d[0] * rest[0] + d[1] * rest[1] + d[2] * rest[2];
+            if (c < cosf(max_angle))
+            {
+                float perp[3] = { d[0] - rest[0] * c, d[1] - rest[1] * c,
+                                  d[2] - rest[2] * c };
+                vec_norm(perp);
+                for (int k = 0; k < 3; ++k)
+                    next[k] = pivot[k] + length *
+                        (rest[k] * cosf(max_angle) + perp[k] * sinf(max_angle));
+                memcpy(b.prev, next, sizeof(b.prev));
+                memcpy(b.p, next, sizeof(b.p));
+                return;
+            }
+            memcpy(b.prev, b.p, sizeof(b.prev));
+            memcpy(b.p, next, sizeof(b.p));
+        }
+
+        // The pose at the hand point `hand`: per-bone post-transforms from
+        // the base (step = advance the pendulums once, per input frame).
+        void scruff_pose(const float hand[3], bool step, Mat4* xform,
+                         float* origin_out)
+        {
+            Scruff& g = g_scruff;
+            const DWORD now = GetTickCount();
+            float dt = fminf(1.0f / 30.0f, (now - g.at) * 0.001f);
+            if (step)
+                g.at = now;
+            const float table = config().world_scale *
+                                fmaxf(1.0f, camera_world_scale_factor());
+            const float gravity = 9.8f * table;
+            // The body: the tilted pose hung at the hand, swung so its pelvis
+            // follows the body bob.
+            const Mat4 hang = g.tilt * translation(hand[0], hand[1], hand[2]);
+            float pelvis_rest[3];
+            xform_point(hang, g.base[g.hub >= 0 ? g.hub : g.root] + 12,
+                        pelvis_rest);
+            float rest_dir[3] = { pelvis_rest[0] - hand[0],
+                                  pelvis_rest[1] - hand[1],
+                                  pelvis_rest[2] - hand[2] };
+            const float body_len = sqrtf(rest_dir[0] * rest_dir[0] +
+                                         rest_dir[1] * rest_dir[1] +
+                                         rest_dir[2] * rest_dir[2]);
+            vec_norm(rest_dir);
+            Bob& body = g.bob[kBody];
+            if (!g.bobs_ok)
+            {
+                // Start hanging at rest (each chain's bob set below).
+                memcpy(body.p, pelvis_rest, sizeof(body.p));
+                memcpy(body.prev, pelvis_rest, sizeof(body.prev));
+            }
+            const float down[3] = { 0.0f, 0.0f, -1.0f };
+            if (step && dt > 0.0f && body_len > 1.0f)
+                // Pulled toward its tilted rest (it hangs tilted, as held),
+                // free to swing about it.
+                bob_step(body, hand, body_len, rest_dir, 5.0f, 4.0f, gravity,
+                         dt, 35.0f * 0.0174533f);
+            float now_dir[3] = { body.p[0] - hand[0], body.p[1] - hand[1],
+                                 body.p[2] - hand[2] };
+            vec_norm(now_dir);
+            const Mat4 swing = translation(-hand[0], -hand[1], -hand[2]) *
+                               rotation_between(rest_dir, now_dir) *
+                               translation(hand[0], hand[1], hand[2]);
+            const Mat4 body_x = hang * swing;
+            // The chains: each turned about its root to point at its bob.
+            Mat4 chain_x[kScruffGroups];
+            for (int k = 1; k < kScruffGroups; ++k)
+            {
+                chain_x[k] = Mat4::identity();
+                const int r = k == kHead ? g.grab : g.chain_root[k];
+                const int t = g.chain_tip[k];
+                if (r < 0 || t < 0 || r == t)
+                    continue;
+                float j[3], tip[3];
+                xform_point(body_x, g.base[r] + 12, j);
+                xform_point(body_x, g.base[t] + 12, tip);
+                float cur[3] = { tip[0] - j[0], tip[1] - j[1], tip[2] - j[2] };
+                const float len = sqrtf(cur[0] * cur[0] + cur[1] * cur[1] +
+                                        cur[2] * cur[2]);
+                if (len < 1.0f)
+                    continue;
+                // At rest: legs, tail and arms straight down; the head
+                // tilted 55 degrees down from level, forward.
+                float rest[3] = { 0.0f, 0.0f, -1.0f };
+                float pull = 2.0f, damping = 2.5f;
+                float max_angle = 50.0f;
+                if (k == kHead)
+                {
+                    const float a = 55.0f * 3.14159265f / 180.0f;
+                    rest[0] = g.forward[0] * cosf(a);
+                    rest[1] = g.forward[1] * cosf(a);
+                    rest[2] = -sinf(a);
+                    pull = 3.0f;        // a stiffer, smaller swing
+                    damping = 4.0f;
+                    max_angle = 30.0f;
+                }
+                else if (k == kArmA || k == kArmB)
+                {
+                    damping = 4.0f;
+                    max_angle = 40.0f;
+                }
+                else if (k == kTail)
+                {
+                    pull = 1.5f;
+                    damping = 1.8f;
+                    max_angle = 60.0f;
+                }
+                Bob& b = g.bob[k];
+                if (!g.bobs_ok)
+                    for (int a = 0; a < 3; ++a)
+                        b.p[a] = b.prev[a] = j[a] + rest[a] * len;
+                if (step && dt > 0.0f)
+                    bob_step(b, j, len, rest, pull, damping, gravity, dt,
+                             max_angle * 0.0174533f);
+                float want[3] = { b.p[0] - j[0], b.p[1] - j[1], b.p[2] - j[2] };
+                vec_norm(cur);
+                vec_norm(want);
+                chain_x[k] = translation(-j[0], -j[1], -j[2]) *
+                             rotation_between(cur, want) *
+                             translation(j[0], j[1], j[2]);
+            }
+            (void)down;
+            g.bobs_ok = true;
+            for (int s = 0; s < g.count; ++s)
+            {
+                const int k = g.group[s];
+                xform[s] = k == kBody ? body_x : body_x * chain_x[k];
+            }
+            if (origin_out)
+            {
+                const float zero[3] = { 0.0f, 0.0f, 0.0f };
+                xform_point(body_x, zero, origin_out);
+            }
+            if (step && now - g.report > 2000)
+            {
+                g.report = now;
+                log("creature scruff: body swing %.0f deg, hand at (%.0f, %.0f,"
+                    " %.0f)", acosf(fmaxf(-1.0f, fminf(1.0f,
+                        rest_dir[0] * now_dir[0] + rest_dir[1] * now_dir[1] +
+                        rest_dir[2] * now_dir[2]))) * 57.2958f,
+                    hand[0], hand[1], hand[2]);
+            }
+        }
+
+        // Writes the hanging pose at `hand` into both bone buffers and puts
+        // its position at the hanging origin.
+        bool scruff_write(unsigned char* inst, const float hand[3], bool step)
+        {
+            Scruff& g = g_scruff;
+            if (!g.base_ok || g.inst != inst)
+                return false;
+            static Mat4 xform[256];
+            float origin[3];
+            scruff_pose(hand, step, xform, origin);
+            __try
+            {
+                const ModelSegment* segments =
+                    *reinterpret_cast<ModelSegment* const*>(
+                        static_cast<unsigned char*>(g.model) +
+                        kOffModelSegments);
+                const ModelVirtualSegment* virtuals =
+                    reinterpret_cast<const ModelVirtualSegment*>(
+                        segments + g.count);
+                const int mode = g_virtual_blend_mode < 0 ? 0
+                                                          : g_virtual_blend_mode;
+                for (int b = 0; b < 2; ++b)
+                {
+                    float* matrices = *reinterpret_cast<float**>(
+                        inst + kOffInstanceMatrices + 4 * b);
+                    if (!matrices)
+                        continue;
+                    for (int s = 0; s < g.count + g.virtuals; ++s)
+                    {
+                        Mat4 post;
+                        if (s < g.count)
+                            post = xform[s];
+                        else
+                        {
+                            const ModelVirtualSegment& v =
+                                virtuals[s - g.count];
+                            const int a = v.index, c = v.weight_index;
+                            if (a < 0 || a >= g.count || c < 0 ||
+                                c >= g.count)
+                                post = xform[g.root];
+                            else
+                            {
+                                const float wa = mode ? v.weight
+                                                      : 1.0f - v.weight;
+                                for (int rr = 0; rr < 4; ++rr)
+                                    for (int cc = 0; cc < 4; ++cc)
+                                        post.m[rr][cc] =
+                                            wa * xform[a].m[rr][cc] +
+                                            (1.0f - wa) * xform[c].m[rr][cc];
+                            }
+                        }
+                        const Mat4 moved = matrix_from_floats(g.base[s]) * post;
+                        memcpy(matrices + s * 16, &moved.m[0][0],
+                               sizeof(moved.m));
+                    }
+                }
+                float* pos = reinterpret_cast<float*>(inst + 0x10);
+                float* old = reinterpret_cast<float*>(inst + 0x20);
+                for (int k = 0; k < 3; ++k)
+                    pos[k] = old[k] = origin[k];
+                return true;
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+                scruff_end();
+                return false;
+            }
+        }
+
+        // Where it should stand when let go from hanging: under its pelvis,
+        // its lowest bone's height.
+        void scruff_release_point(unsigned char* inst, float out[3])
+        {
+            Scruff& g = g_scruff;
+            __try
+            {
+                const float* m = *reinterpret_cast<float* const*>(
+                    inst + kOffInstanceMatrices);
+                float low = 1e30f;
+                for (int s = 0; s < g.count; ++s)
+                    low = fminf(low, m[s * 16 + 14]);
+                out[0] = m[g.root * 16 + 12];
+                out[1] = m[g.root * 16 + 13];
+                out[2] = low;
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+
+        // A held creature rebuilt where the game put it: its new bones go to
+        // the hand by the same step.
+        void creature_hold_after_build(void* instance)
+        {
+            CreatureHold& h = g_creature_hold;
+            if (instance != h.inst || (h.hand < 0 && !h.falling) ||
+                !h.target_ok)
+                return;
+            ++h.builds;
+            if (scruff_write(static_cast<unsigned char*>(instance), h.target,
+                             false))
+                return;
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(instance);
+                float* pos = reinterpret_cast<float*>(inst + 0x10);
+                float step[3];
+                for (int k = 0; k < 3; ++k)
+                    step[k] = h.target[k] - pos[k];
+                float* matrices = *reinterpret_cast<float**>(
+                    inst + kOffInstanceMatrices);
+                const int segments = instance_segment_count(inst, nullptr);
+                if (matrices && segments > 0 && segments <= 300)
+                    for (int s = 0; s < segments; ++s)
+                        for (int k = 0; k < 3; ++k)
+                            matrices[s * 16 + 12 + k] += step[k];
+                for (int k = 0; k < 3; ++k)
+                    pos[k] = h.target[k];
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+
         void __cdecl detour_build_transforms(void* instance)
         {
+            // A held creature has +0xAC bit 0x40 set (its physics component
+            // skipped), but G2Instance_BuildTransforms also keeps the old
+            // bones while that bit is set (0x4DFC1B -> 0x4DFD59): cleared for
+            // its own build, so its animation is posed.
+            unsigned* held_ac = nullptr;
+            if (instance && instance == g_creature_hold.inst &&
+                (g_creature_hold.hand >= 0 || g_creature_hold.falling))
+            {
+                held_ac = reinterpret_cast<unsigned*>(
+                    static_cast<unsigned char*>(instance) +
+                    kOffInstanceFlagsAC);
+                *held_ac &= ~kNoPhysicsComponent;
+            }
             g_build_transforms(instance);
+            if (held_ac)
+                *held_ac |= kNoPhysicsComponent;
+            if (kCreatureGrabEnabled)
+            {
+                creature_hold_after_build(instance);
+                creature_note(instance);
+                creature_research(instance);
+            }
             // Immersive controls off: guns stay where her animation holds
             // them (the drawn copy is the gameplay copy).
             if (!config().hands_on_controllers)
@@ -18241,7 +19478,10 @@ namespace trlvr
                     wet_moved = true;
                 }
             }
+            const int outer_cpu_draw = g_current_hand_cpu_draw;
+            g_current_hand_cpu_draw = carried_lara_draw_tag(carried);
             g_wet_layer(instance, a2, a3, flags);
+            g_current_hand_cpu_draw = outer_cpu_draw;
             if (wet_moved)
                 wet_rear_restore();
             push_restore(pushed);
@@ -19119,8 +20359,11 @@ namespace trlvr
                 // Her rear soft body, from her pose as drawn (after the
                 // carry, the push and the soft parts).
                 rear_soft_prepare(instance);
+                const int outer_cpu_draw = g_current_hand_cpu_draw;
+                g_current_hand_cpu_draw = carried_lara_draw_tag(carried);
                 g_draw_instance(instance, a2, a3, a4, a5, model, a7,
                                 colour, transform);
+                g_current_hand_cpu_draw = outer_cpu_draw;
                 lever_restore();
                 button_restore();
                 push_restore(pushed);
@@ -21952,14 +23195,19 @@ namespace trlvr
                 // right, up, forward): the seat moves the opposite way.
                 float moved[3];
                 vr_board_offset(moved);
-                const float back = config().board_distance * zoom + moved[2];
-                const float across = side_m * zoom - moved[0];
+                // Round table: the seat's distance and height ignore the
+                // zoom, so Lara's spot stays on the table in the room.
+                const float seat_zoom = camera_round_table_active()
+                    ? 1.0f : zoom;
+                const float back = config().board_distance * seat_zoom +
+                                   moved[2];
+                const float across = side_m * seat_zoom - moved[0];
                 target[0] = g_tp_camera.anchor[0] -
                     forward[0] * back * table + right[0] * across * table;
                 target[1] = g_tp_camera.anchor[1] -
                     forward[1] * back * table + right[1] * across * table;
                 target[2] = g_tp_camera.anchor[2] +
-                    (g_tp_height[2] * zoom - moved[1]) * table;
+                    (g_tp_height[2] * seat_zoom - moved[1]) * table;
                 // Collision (user, 2026-10-03): turning the view must not
                 // swing the board camera into rock. Probe from just above
                 // Lara to the seat; on a hit, sit 0.3 m (her scale) short
@@ -22059,7 +23307,8 @@ namespace trlvr
                     return true;
                 };
                 if (config().camera_collision &&
-                    (mode != 2 || config().board_camera_collision))
+                    (mode != 2 || (config().board_camera_collision &&
+                                   !camera_round_table_active())))
                 {
                     const float jx2 = want[0] - s_free[0];
                     const float jy2 = want[1] - s_free[1];
@@ -23226,6 +24475,9 @@ namespace trlvr
             float sign = 1.0f;          // Euler change per viewing-yaw change
         };
         BoardHeading g_board;
+        // The round table's tray twisted by two hands (vr_session), Euler
+        // radians still to add to the board's heading.
+        float g_board_twist = 0.0f;
 
         // Third-person precision aim (camera mode 13): the view's heading is
         // held where it was when aiming began and only the right stick turns
@@ -23748,7 +25000,9 @@ namespace trlvr
                         g_board.valid = true;
                     }
                     g_board.heading = wrap_heading(g_board.heading +
-                        g_board.sign * (stick - g_board.stick));
+                        g_board.sign * (stick - g_board.stick) +
+                        g_board_twist);
+                    g_board_twist = 0.0f;
                     g_board.stick = stick;
                     // board_follow_lara: the board eases round behind her
                     // while she moves (as Underworld's camera does). The
@@ -23914,7 +25168,8 @@ namespace trlvr
             if (tp_override && drive && !flat_screen &&
                 config().camera_collision && !theatre &&
                 (camera_third_person_mode() != 2 ||
-                 config().board_camera_collision) &&
+                 (config().board_camera_collision &&
+                  !camera_round_table_active())) &&
                 !g_view_tween.active)
                 third_person_eye_collision(base_camera, tp_position);
 
@@ -24373,6 +25628,76 @@ namespace trlvr
             {
                 __try
                 {
+                    const unsigned char* player =
+                        *reinterpret_cast<unsigned char* const*>(0x0086C90C);
+                    const unsigned flags = player
+                        ? *reinterpret_cast<const unsigned*>(player + 0x52C)
+                        : 0u;
+                    const bool adrenaline =
+                        (flags & 0x00200000u) || (flags & 0x10000000u);
+                    const unsigned char* timer = player
+                        ? *reinterpret_cast<unsigned char* const*>(
+                              player + 0x628) : nullptr;
+                    const unsigned char* cfg =
+                        *reinterpret_cast<unsigned char* const*>(0x0086C824);
+                    if (adrenaline && f && timer && cfg)
+                    {
+                        const signed char weapon =
+                            *reinterpret_cast<const signed char*>(
+                                player + 0x3E1);
+                        const unsigned off = weapon == 3 ? 0x3ACu
+                            : weapon == 2 ? 0x3FCu
+                            : weapon == 1 ? 0x3D4u : 0x384u;
+                        const float progress =
+                            *reinterpret_cast<const float*>(timer + 0x18);
+                        const float threshold =
+                            *reinterpret_cast<const float*>(cfg + off + 8);
+                        const float t1c =
+                            *reinterpret_cast<const float*>(timer + 0x1C);
+                        const float t20 =
+                            *reinterpret_cast<const float*>(timer + 0x20);
+                        const float spread = fabsf(t20) > 1.0e-6f
+                            ? 1.0f - t1c / t20 : 1.0f;
+                        if (std::isfinite(progress) &&
+                            std::isfinite(threshold) && std::isfinite(spread))
+                        {
+                            g_timed_spread = spread;
+                            const DWORD now = GetTickCount();
+                            static DWORD logged_at = 0;
+                            static unsigned logs = 0;
+                            if (!g_timed_rings_time ||
+                                now - g_timed_rings_time > 300)
+                                log("aim: adrenaline rings start -- progress "
+                                    "%.3f, threshold %.3f, spread %.3f "
+                                    "(%.3f / %.3f; angle %.2f + %.2f x) "
+                                    "(weapon %d, flags %08X)", progress,
+                                    threshold, spread, t1c, t20,
+                                    *reinterpret_cast<const float*>(
+                                        cfg + off + 0x1C),
+                                    *reinterpret_cast<const float*>(
+                                        cfg + off + 0x20),
+                                    weapon, flags);
+                            else if (logs < 120 && now - logged_at >= 100)
+                            {
+                                ++logs;
+                                logged_at = now;
+                                log("aim: adrenaline rings progress %.3f, "
+                                    "spread %.3f (%.3f / %.3f) %s", progress,
+                                    spread, t1c, t20,
+                                    progress >= threshold ? "FIRE"
+                                                          : "closing");
+                            }
+                            g_timed_progress = progress;
+                            g_timed_threshold = threshold;
+                            g_timed_rings_time = now;
+                        }
+                    }
+                }
+                __except(EXCEPTION_EXECUTE_HANDLER)
+                {
+                }
+                __try
+                {
                     const float* p = static_cast<const float*>(position);
                     if (p && std::isfinite(p[0]) && std::isfinite(p[1]) &&
                         std::isfinite(p[2]))
@@ -24496,6 +25821,12 @@ namespace trlvr
     bool camera_accurate_aim_active()
     {
         return g_accurate_aim_active;
+    }
+
+    void camera_board_twist(float radians)
+    {
+        if (g_board.owned && std::isfinite(radians))
+            g_board_twist += radians;
     }
 
     bool camera_board_owns_heading()
@@ -24730,6 +26061,14 @@ namespace trlvr
         // Palm sliders only: the stick leaves scale and zoom alone.
         if (config().tp_scale_control == 2)
             zoom_in = scale_in = 0.0f;
+        // Round table: the table stays put, so zooming scales the world
+        // (how much of the level fits on it) instead of moving the seat.
+        if (camera_round_table_active() && zoom_in != 0.0f)
+        {
+            if (scale_in == 0.0f)
+                scale_in = zoom_in;
+            zoom_in = 0.0f;
+        }
         // Board: up/down zooms to Lara, the click-drag scales the world.
         // Shoulder: up/down zooms, the click-drag is the seat height.
         // Classic: the click-drag zooms. Live; saved once the stick is back
@@ -25671,6 +27010,528 @@ namespace trlvr
                     h ? "right" : "left", claim ? "takes" : "gives back");
             was[h] = claim;
             claimed[h] = claim;
+        }
+    }
+
+    namespace
+    {
+        // Moves a parked creature to `target`: position, previous position
+        // and its built bones by the same step.
+        void creature_move(unsigned char* inst, const float target[3])
+        {
+            if (scruff_write(inst, target, true))
+                return;
+            float* pos = reinterpret_cast<float*>(inst + 0x10);
+            float step[3];
+            for (int k = 0; k < 3; ++k)
+                step[k] = target[k] - pos[k];
+            const int segments = instance_segment_count(inst, nullptr);
+            for (int b = 0; b < 2; ++b)
+            {
+                float* matrices = *reinterpret_cast<float**>(
+                    inst + kOffInstanceMatrices + 4 * b);
+                if (!matrices || segments <= 0 || segments > 300)
+                    continue;
+                for (int s = 0; s < segments; ++s)
+                    for (int k = 0; k < 3; ++k)
+                        matrices[s * 16 + 12 + k] += step[k];
+            }
+            float* old = reinterpret_cast<float*>(inst + 0x20);
+            for (int k = 0; k < 3; ++k)
+                pos[k] = old[k] = target[k];
+        }
+
+        // The game takes the creature back: AI, physics and the flag as
+        // they were.
+        void creature_hand_back(CreatureHold& h, bool alive, const char* why)
+        {
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(h.inst);
+                void** proc = reinterpret_cast<void**>(
+                    inst + kOffInstanceProcess);
+                if (alive && h.process && !*proc)
+                    *proc = h.process;
+                void** phys = reinterpret_cast<void**>(
+                    inst + kOffInstancePhysics);
+                if (alive && h.physics && !*phys)
+                    *phys = h.physics;
+                if (alive && !h.had_no_physics)
+                    *reinterpret_cast<unsigned*>(inst + kOffInstanceFlagsAC) &=
+                        ~kNoPhysicsComponent;
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+            scruff_end();
+            log("board: '%s' handed back to the game%s", h.name, why);
+            h.hand = -1;
+            h.inst = nullptr;
+            h.process = nullptr;
+            h.physics = nullptr;
+            h.target_ok = false;
+            h.falling = false;
+        }
+
+        // The floor under a released creature: straight down from a metre
+        // above the higher of where it is and where it stood when taken
+        // (so one pushed under the floor comes back up onto it).
+        bool creature_floor(const CreatureHold& h, const float pos[3],
+                            float* z)
+        {
+            const float metre = config().world_scale;
+            const float from[3] = { pos[0], pos[1],
+                                    fmaxf(pos[2], h.pick_z) + metre };
+            const float down[3] = { 0.0f, 0.0f, -1.0f };
+            float hit[3]{};
+            if (!body_probe(from, down, 80.0f * metre, hit))
+                return false;
+            *z = hit[2];
+            return true;
+        }
+    }
+
+    void camera_board_creature_update(bool active, const bool grip[2],
+                                      bool claimed[2])
+    {
+        if (!kCreatureGrabEnabled)
+            return;
+        static bool grip_was[2] = { false, false };
+        const float table = config().world_scale *
+                            camera_world_scale_factor();
+        const bool ok = active && camera_third_person_mode() == 2 &&
+            !g_first_person_active && camera_world_scale_factor() >= 1.0f &&
+            config().hands_on_controllers && config().board_god_hand &&
+            table > 0.0f;
+        CreatureHold& h = g_creature_hold;
+        const DWORD now = GetTickCount();
+        // Held: follow the hand; let go on release or when it is gone.
+        if (h.hand >= 0)
+        {
+            bool still = ok && grip[h.hand] && hand_seen_fresh(h.hand);
+            bool alive = false;
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(h.inst);
+                alive = *reinterpret_cast<void**>(inst + kOffInstanceObject)
+                        == h.object;
+                if (alive && still)
+                {
+                    // Keep the AI parked (a new state's function is kept
+                    // for the release).
+                    void** proc = reinterpret_cast<void**>(
+                        inst + kOffInstanceProcess);
+                    if (*proc)
+                    {
+                        h.process = *proc;
+                        *proc = nullptr;
+                        ++h.reparks;
+                    }
+                    *reinterpret_cast<unsigned*>(inst + kOffInstanceFlagsAC) |=
+                        kNoPhysicsComponent;
+                    void** phys = reinterpret_cast<void**>(
+                        inst + kOffInstancePhysics);
+                    if (*phys)
+                    {
+                        h.physics = *phys;
+                        *phys = nullptr;
+                        ++h.reparks;
+                    }
+                    // Move it to the hand: its built bones by the same
+                    // step as its position, so it is drawn there whether
+                    // or not the game rebuilds them.
+                    const float* p = g_hand_seen[h.hand].pinch;
+                    float* pos = reinterpret_cast<float*>(inst + 0x10);
+                    float step[3];
+                    float moved2 = 0.0f;
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        // How far the game moved it since our last write.
+                        const float m = pos[k] - h.target[k];
+                        moved2 += m * m;
+                        h.target[k] = p[k] + h.offset[k];
+                        step[k] = h.target[k] - pos[k];
+                    }
+                    h.drift = fmaxf(h.drift, sqrtf(moved2));
+                    if (now - h.report > 500)
+                    {
+                        h.report = now;
+                        log("board: holding '%s' at (%.0f, %.0f, %.0f); the "
+                            "game moved it up to %.0f units between frames, "
+                            "%u re-parks, flags A4 %08X A8 %08X, %u self "
+                            "builds", h.name,
+                            h.target[0], h.target[1], h.target[2], h.drift,
+                            h.reparks, *reinterpret_cast<unsigned*>(inst + 0xA4),
+                            *reinterpret_cast<unsigned*>(inst + 0xA8),
+                            h.self_builds);
+                        h.self_builds = 0;
+                        h.drift = 0.0f;
+                        h.reparks = 0;
+                    }
+                    (void)step;
+                    creature_move(inst, h.target);
+                    // TEMPORARY animation test (off: the dangle replaced it;
+                    // kept for trying other creatures' animations).
+                    const bool anim_test = false;
+                    if (anim_test && h.test_count <= 0)
+                        h.test_count = lara_anim_count(inst);
+                    if (anim_test && h.test_count > 0)
+                    {
+                        float sx = 0.0f, sy = 0.0f;
+                        xr_input_stick(h.hand, &sx, &sy);
+                        const bool flick = fabsf(sx) > 0.7f;
+                        int step_by = 0;
+                        if (flick && !h.stick_was)
+                            step_by = sx > 0.0f ? 1 : -1;
+                        h.stick_was = fabsf(sx) > 0.4f &&
+                                      (h.stick_was || flick);
+                        if (h.test_anim < 0)
+                            step_by = 1;
+                        else if (!step_by && now - h.test_at > 4000)
+                            step_by = 1;
+                        if (step_by)
+                        {
+                            h.test_anim = (h.test_anim + step_by +
+                                           h.test_count) % h.test_count;
+                            h.test_at = now;
+                            const bool played = lara_play_animation(
+                                inst, h.test_anim, true);
+                            log("creature anim test: '%s' animation %d of %d "
+                                "(keylist %p)%s", h.name, h.test_anim,
+                                h.test_count,
+                                lara_keylist(inst, h.test_anim),
+                                played ? "" : " FAILED");
+                            wchar_t body[96];
+                            swprintf_s(body, L"Animation %d of %d  (stick "
+                                       L"left/right to step)", h.test_anim,
+                                       h.test_count - 1);
+                            vr_submit_notice(L"T-Rex animation test", body);
+                        }
+                    }
+                    // Its animation clock runs in the parked enemy process
+                    // (fix112: the game rebuilt the bones every frame but the
+                    // pose never moved): the frame is set here from the time
+                    // the animation has been playing, looping, in every
+                    // section, through SetAnimation (0x4DE690: frame x the
+                    // keylist's ms per key). Keylist = AnimFragment: key count
+                    // s16 +0x1A, ms per key s16 +0x1C (as 0x4DE700 reads).
+                    if (anim_test && h.test_anim >= 0)
+                    {
+                        const unsigned char* keylist =
+                            static_cast<const unsigned char*>(
+                                lara_keylist(inst, h.test_anim));
+                        const int keys = keylist
+                            ? *reinterpret_cast<const short*>(
+                                  keylist + 0x1A) : 0;
+                        const int ms = keylist
+                            ? *reinterpret_cast<const short*>(keylist + 0x1C)
+                            : 0;
+                        if (keys > 1 && ms > 0)
+                        {
+                            const int frame = static_cast<int>(
+                                ((now - h.test_at) / static_cast<DWORD>(ms)) %
+                                static_cast<DWORD>(keys - 1));
+                            const unsigned char* data =
+                                *reinterpret_cast<unsigned char* const*>(
+                                    inst + 0xF4);
+                            const unsigned char* processor = data
+                                ? *reinterpret_cast<unsigned char* const*>(
+                                      data + 4) : nullptr;
+                            int sections = processor ? processor[0x150] : 1;
+                            if (sections < 1 || sections > 8)
+                                sections = 1;
+                            for (int sct = 0; sct < sections; ++sct)
+                                reinterpret_cast<void(__cdecl*)(void*, int, int,
+                                    int, int)>(0x004DE690)(inst, sct,
+                                    h.test_anim, frame, 0);
+                            // Its processor flags (for the log).
+                            h.test_flags = processor
+                                ? *reinterpret_cast<const unsigned short*>(
+                                      processor + 0x14E) : 0;
+                            h.test_procs = data
+                                ? *reinterpret_cast<const int*>(data + 8) : 0;
+                            // Is the pose moving? The tail bones' offsets from
+                            // the root, summed, against the last log.
+                            float shape = 0.0f;
+                            {
+                                const float* mats = *reinterpret_cast<float**>(
+                                    inst + kOffInstanceMatrices);
+                                const int segs = instance_segment_count(inst,
+                                                                        nullptr);
+                                for (int sg = 1; mats && sg < segs && sg < 64;
+                                     ++sg)
+                                    for (int k = 0; k < 3; ++k)
+                                        shape += fabsf(mats[sg * 16 + 12 + k] -
+                                                       mats[12 + k]);
+                            }
+                            if (frame != h.test_frame_logged &&
+                                now - h.test_frame_log_at > 2000)
+                            {
+                                log("creature anim test: pose %s (bone spread "
+                                    "%.0f, was %.0f)",
+                                    fabsf(shape - h.test_shape) > 1.0f
+                                        ? "MOVING" : "still", shape,
+                                    h.test_shape);
+                                h.test_shape = shape;
+                                h.test_frame_log_at = now;
+                                h.test_frame_logged = frame;
+                                log("creature anim test: animation %d frame "
+                                    "%d of %d (%d ms a key, %d sections, %d "
+                                    "processors, flags %04X)",
+                                    h.test_anim, frame, keys, ms, sections,
+                                    h.test_procs, h.test_flags);
+                            }
+                        }
+                    }
+                    // The game no longer building its bones (parked): build
+                    // them here, then to the hand.
+                    if (h.builds == h.builds_seen)
+                    {
+                        ++h.self_builds;
+                        g_build_transforms(inst);
+                        creature_hold_after_build(inst);
+                    }
+                    h.builds_seen = h.builds;
+                }
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+                alive = false;
+            }
+            if (!still || !alive)
+            {
+                if (h.watching)
+                {
+                    watch_set(0);
+                    watch_report(h.name);
+                    h.watching = false;
+                }
+                // From hanging: it falls standing, under its pelvis, from its
+                // lowest bone's height.
+                if (alive && scruff_active())
+                {
+                    __try
+                    {
+                        scruff_release_point(static_cast<unsigned char*>(
+                                                 h.inst), h.target);
+                    }
+                    __except(EXCEPTION_EXECUTE_HANDLER)
+                    {
+                    }
+                    scruff_end();
+                }
+                float floor_z = 0.0f;
+                const bool floor = alive && creature_floor(h, h.target,
+                                                           &floor_z);
+                log("board: let go of '%s'%s at z %.0f, floor %s %.0f",
+                    h.name, alive ? "" : " (it is gone)", h.target[2],
+                    floor ? "at" : "not found; back to where it stood,",
+                    floor ? floor_z : h.pick_z);
+                if (!alive)
+                    creature_hand_back(h, false, " (gone)");
+                else
+                {
+                    // Over no floor: back down where it was taken from.
+                    h.floor_z = floor ? floor_z : h.pick_z;
+                    h.hand = -1;
+                    h.falling = true;
+                    h.fall_speed = 0.0f;
+                    h.fall_at = now;
+                    if (h.target[2] < h.floor_z)
+                        h.target[2] = h.floor_z;
+                }
+            }
+            else
+                claimed[h.hand] = true;
+        }
+        // Falling after the release: gravity down to the floor, then the
+        // game takes it back.
+        if (h.falling && h.hand < 0)
+        {
+            const float metre = config().world_scale;
+            const float dt = fminf(0.05f, (now - h.fall_at) * 0.001f);
+            h.fall_at = now;
+            h.fall_speed += 9.8f * metre * dt;
+            h.target[2] = fmaxf(h.floor_z, h.target[2] - h.fall_speed * dt);
+            bool alive = false;
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(h.inst);
+                alive = *reinterpret_cast<void**>(inst + kOffInstanceObject)
+                        == h.object;
+                if (alive)
+                {
+                    creature_move(inst, h.target);
+                }
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+                alive = false;
+            }
+            if (!alive)
+                creature_hand_back(h, false, " (gone while falling)");
+            else if (h.target[2] <= h.floor_z || !ok)
+                creature_hand_back(h, true, h.target[2] <= h.floor_z
+                    ? " on the floor" : " (left board mode while falling)");
+        }
+        // A new grab (not one Lara's pick-up took): the nearest creature
+        // with a bone within 8 table cm of the pinch.
+        for (int hand = 0; hand < 2 && ok && h.hand < 0; ++hand)
+        {
+            const bool pressed = grip[hand] && !grip_was[hand];
+            if (!pressed || claimed[hand] || !hand_seen_fresh(hand))
+                continue;
+            const float* p = g_hand_seen[hand].pinch;
+            const float reach = 0.08f * table;
+            float best = reach * reach;
+            void* pick = nullptr;
+            for (const CreatureCandidate& c : g_creatures)
+            {
+                if (!c.inst || now - c.seen > 500)
+                    continue;
+                __try
+                {
+                    unsigned char* inst = static_cast<unsigned char*>(c.inst);
+                    const float* matrices = *reinterpret_cast<float**>(
+                        inst + kOffInstanceMatrices);
+                    const int segments = instance_segment_count(inst,
+                                                                nullptr);
+                    if (!matrices || segments <= 0 || segments > 300)
+                        continue;
+                    for (int s = 0; s < segments; ++s)
+                    {
+                        const float* m = matrices + s * 16;
+                        const float dx = m[12] - p[0];
+                        const float dy = m[13] - p[1];
+                        const float dz = m[14] - p[2];
+                        const float d2 = dx * dx + dy * dy + dz * dz;
+                        if (d2 < best)
+                        {
+                            best = d2;
+                            pick = c.inst;
+                        }
+                    }
+                }
+                __except(EXCEPTION_EXECUTE_HANDLER)
+                {
+                }
+            }
+            if (!pick)
+                continue;
+            if (h.falling && pick != h.inst)
+                creature_hand_back(h, true, " (another taken)");
+            if (h.falling && pick == h.inst)
+            {
+                // Caught while falling: still parked; follow the hand.
+                const float* pos = reinterpret_cast<const float*>(
+                    static_cast<unsigned char*>(pick) + 0x10);
+                for (int k = 0; k < 3; ++k)
+                    h.offset[k] = pos[k] - p[k];
+                if (scruff_begin(pick))
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        h.offset[k] = 0.0f;
+                        h.target[k] = p[k];
+                    }
+                h.falling = false;
+                h.hand = hand;
+                claimed[hand] = true;
+                log("board: caught '%s' while falling", h.name);
+                continue;
+            }
+            __try
+            {
+                unsigned char* inst = static_cast<unsigned char*>(pick);
+                const float* pos = reinterpret_cast<const float*>(inst + 0x10);
+                for (int k = 0; k < 3; ++k)
+                {
+                    h.offset[k] = pos[k] - p[k];
+                    h.target[k] = pos[k];
+                }
+                unsigned char* object = *reinterpret_cast<unsigned char**>(
+                    inst + kOffInstanceObject);
+                const char* name = object ? *reinterpret_cast<const char**>(
+                    object + kOffObjectName) : nullptr;
+                strncpy_s(h.name, name ? name : "?", _TRUNCATE);
+                h.object = object;
+                h.pick_z = pos[2];
+                {
+                    // The test carries on across grabs of the same one.
+                    static void* test_for = nullptr;
+                    if (test_for != pick)
+                    {
+                        test_for = pick;
+                        h.test_anim = -1;
+                        h.test_count = 0;
+                    }
+                    else if (false && h.test_anim >= 0)
+                        lara_play_animation(pick, h.test_anim, true);
+                }
+                h.test_at = now;
+                h.process = *reinterpret_cast<void**>(inst +
+                                                      kOffInstanceProcess);
+                *reinterpret_cast<void**>(inst + kOffInstanceProcess) =
+                    nullptr;
+                {
+                    unsigned* ac = reinterpret_cast<unsigned*>(
+                        inst + kOffInstanceFlagsAC);
+                    h.had_no_physics = (*ac & kNoPhysicsComponent) != 0;
+                    *ac |= kNoPhysicsComponent;
+                }
+                h.physics = *reinterpret_cast<void**>(inst +
+                                                      kOffInstancePhysics);
+                *reinterpret_cast<void**>(inst + kOffInstancePhysics) =
+                    nullptr;
+                h.reparks = 0;
+                h.drift = 0.0f;
+                h.report = now;
+                {
+                    static int watches = 0;
+                    h.watching = watches < 3;
+                    if (h.watching)
+                    {
+                        ++watches;
+                        g_watch_hit_count = 0;
+                        log("creature watch: on %d threads",
+                            watch_set(reinterpret_cast<uintptr_t>(inst) +
+                                      0x18));
+                    }
+                }
+                h.inst = pick;
+                h.hand = hand;
+                h.target_ok = true;
+                claimed[hand] = true;
+                // Held by the scruff: the neck pinned to the pinch.
+                if (scruff_begin(pick))
+                    for (int k = 0; k < 3; ++k)
+                    {
+                        h.offset[k] = 0.0f;
+                        h.target[k] = p[k];
+                    }
+                else
+                    log("board: no scruff hold for '%s' (skeleton "
+                        "unreadable); held by where it was taken", h.name);
+                log("board: %s hand picked up '%s' (%p) at (%.0f, %.0f, %.0f),"
+                    " bone %.1f table cm from the pinch, process %p physics %p "
+                    "parked",
+                    hand ? "right" : "left", h.name, pick, pos[0], pos[1],
+                    pos[2], 100.0f * sqrtf(best) / table, h.process, h.physics);
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+            }
+        }
+        grip_was[0] = grip[0];
+        grip_was[1] = grip[1];
+        if (!ok && h.hand >= 0)
+        {
+            if (h.watching)
+            {
+                watch_set(0);
+                watch_report(h.name);
+                h.watching = false;
+            }
+            creature_hand_back(h, true, " (left board mode)");
         }
     }
 
@@ -27012,6 +28873,75 @@ namespace trlvr
                g_torso.god.hand >= 0;
     }
 
+    int camera_board_carry_visibility_class(void* instance)
+    {
+        // Same states as carry_apply: her drawn pose is moved off her real
+        // position, which the game's object cull still tests against the
+        // headset view (ported from Legend, user 2026-12-15: carried where
+        // the camera was not looking, she stopped rendering).
+        if (g_first_person_active || !instance ||
+            !(pluck_drawn(g_pluck.god) || g_pluck.god.hand >= 0 ||
+              torso_drawn(g_torso.god) || g_pluck.palm >= 0))
+            return 0;
+        __try
+        {
+            void* lara = *reinterpret_cast<void**>(kPlayerInstance);
+            if (!lara)
+                return 0;
+            if (instance == lara)
+                return 1;
+            return *reinterpret_cast<void**>(
+                static_cast<unsigned char*>(instance) + 0xB8) == lara ? 2 : 0;
+        }
+        __except(EXCEPTION_EXECUTE_HANDLER)
+        {
+            return 0;
+        }
+    }
+
+    // Round-table diorama (user 2026-12-15): the table is a fixed object
+    // in the room -- Lara's spot (the board anchor) sits board_distance
+    // ahead and board height below the recentred head whatever the zoom,
+    // the right stick scales the world instead of moving the seat, and
+    // the seat is never pulled in by collision (the table would move).
+    bool camera_round_table_active()
+    {
+        return config().board_diorama && config().board_diorama_round &&
+               vr_diorama_active();
+    }
+
+    bool camera_board_anchor(float out[3], float* table_units)
+    {
+        if (!out || !table_units || !g_tp_camera.anchor_valid ||
+            g_tp_camera.mode != 2 || camera_view_first_person())
+            return false;
+        for (int k = 0; k < 3; ++k)
+            out[k] = g_tp_camera.anchor[k];
+        *table_units = tune_world_scale() * tune_move_scale();
+        return std::isfinite(out[0]) && std::isfinite(out[1]) &&
+               std::isfinite(out[2]) && *table_units > 0.0f;
+    }
+
+    bool camera_lara_root(float out[3])
+    {
+        if (!out)
+            return false;
+        __try
+        {
+            const unsigned char* lara =
+                *reinterpret_cast<unsigned char* const*>(kPlayerInstance);
+            if (!lara)
+                return false;
+            memcpy(out, lara + 0x10, 3 * sizeof(float));
+        }
+        __except(EXCEPTION_EXECUTE_HANDLER)
+        {
+            return false;
+        }
+        return std::isfinite(out[0]) && std::isfinite(out[1]) &&
+               std::isfinite(out[2]);
+    }
+
     bool camera_board_pluck_carried()
     {
         return g_pluck.hand >= 0 || g_pluck.god.flying ||
@@ -27793,6 +29723,24 @@ namespace trlvr
         }
     }
 
+    bool camera_timed_shot_rings(float* separation, bool* ready)
+    {
+        if (!separation || !ready || !g_timed_rings_time ||
+            GetTickCount() - g_timed_rings_time > 200)
+            return false;
+        // Red while retail's window is open (+0x18 past the threshold).
+        // Otherwise the rings are as far out as the time left: log
+        // 2026-12-15, [+0x1C] counts 30 -> 0 over the slow motion (retail's
+        // spread 0 -> 1), then -1 once the window has passed -- no rings.
+        *ready = g_timed_progress >= g_timed_threshold &&
+                 g_timed_threshold > 0.0f;
+        if (!*ready && g_timed_spread > 1.0f)
+            return false;
+        *separation = *ready ? 0.0f
+                             : fmaxf(0.0f, fminf(1.0f, 1.0f - g_timed_spread));
+        return true;
+    }
+
     bool camera_aim_crosshair(float head_point[3], int* style)
     {
         if (!head_point || !config().vr_crosshair ||
@@ -28004,7 +29952,8 @@ namespace trlvr
                 return tag.hand;
             }
             // Third-person controller hands (camera_third_person_hand_scale).
-            if (!g_first_person_active && (tag.hand == 2 || tag.hand == 3))
+            if (!g_first_person_active && (tag.hand == 2 || tag.hand == 3 ||
+                                           tag.hand == kCarriedLaraDraw))
                 return tag.hand;
             return -1;
         }

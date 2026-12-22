@@ -94,6 +94,8 @@ namespace trlvr
     bool vr_input_stick_moving();
     // Ledge shimmy keys this frame came from hand pulls (not the stick).
     bool vr_input_ledge_hand_keys();
+    // Press Escape for 100 ms in the menus (backs out of a pause-menu page).
+    void vr_input_menu_back_pulse();
     // The physical trigger of one controller, as last sampled in gameplay.
     bool vr_input_trigger_held(bool left);
     // Pouch item 0 = grenade/flare (belt), 1 = medipack (chest): its body
