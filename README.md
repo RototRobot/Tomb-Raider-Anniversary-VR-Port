@@ -669,3 +669,12 @@ game data, and needs a legitimate copy of the game.
 >   before it.
 
 Any mistakes in this mod are my own, not theirs.
+
+## In Loving Memory
+Scout 2018-2026
+
+Such a sweet dog.
+
+<img width="1283" height="1113" alt="IMG_0381~2" src="https://github.com/user-attachments/assets/f3b387d2-6c7b-4c7a-961f-fd651eec2fe7" />
+
+
