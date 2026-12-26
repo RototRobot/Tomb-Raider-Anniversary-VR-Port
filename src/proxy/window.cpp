@@ -14,7 +14,7 @@ namespace trlvr
         HWND g_hwnd = nullptr;
 
         // Retail mouse-look recentre (window procedure, WM_MOUSEMOVE at
-        // 0x004040FB): the game still believes it is fullscreen (the proxy
+        // 0x004043A7): the game still believes it is fullscreen (the proxy
         // forces a window behind its back), so it measures the cursor from
         // the MONITOR centre in client coordinates (lParam - monitor size/2,
         // monitor rect from GetAdapterMonitor at 0x00EC6090) and then
@@ -23,10 +23,12 @@ namespace trlvr
         // so every recentre left the same residual delta: the cursor crept
         // to the top-left, eventually outside the window, where a trigger
         // click took focus away (user report 2026-10-01). The game's call at
-        // 0x0040425F (returning to 0x00404265) is redirected to the screen
+        // 0x0040451F (returning to 0x00404525; Legend 0x0040425F, whose
+        // address stayed here until 2026-12-26 and kept this fix from ever
+        // working in Anniversary) is redirected to the screen
         // position of that same client point.
         const uintptr_t kGameSetCursorPosIat = 0x0064F268;
-        const uintptr_t kRecentreReturn = 0x00404265;
+        const uintptr_t kRecentreReturn = 0x00404525;
         using PFN_SetCursorPos = BOOL(WINAPI*)(int, int);
         PFN_SetCursorPos g_real_set_cursor_pos = nullptr;
         bool g_cursor_fix_installed = false;
@@ -37,7 +39,9 @@ namespace trlvr
         // SetCursorPos, so while blocked its SetCursorPos does nothing and
         // its GetCursorPos reports the point it last recentred to -- no
         // movement, as far as it can tell.
-        const uintptr_t kGameGetCursorPosIat = 0x0064F214;
+        // Found by its value among the game's imports.
+        const uintptr_t kGameImports = 0x0064F000;
+        const uintptr_t kGameImportsEnd = 0x0064F400;
         using PFN_GetCursorPos = BOOL(WINAPI*)(LPPOINT);
         PFN_GetCursorPos g_real_get_cursor_pos = nullptr;
         bool g_mouse_blocked = false;
@@ -133,9 +137,12 @@ namespace trlvr
 
                 void* real_get = reinterpret_cast<void*>(
                     GetProcAddress(user32, "GetCursorPos"));
-                void** get_slot =
-                    reinterpret_cast<void**>(kGameGetCursorPosIat);
-                if (real_get && *get_slot == real_get &&
+                void** get_slot = nullptr;
+                for (uintptr_t at = kGameImports;
+                     real_get && !get_slot && at < kGameImportsEnd; at += 4)
+                    if (*reinterpret_cast<void**>(at) == real_get)
+                        get_slot = reinterpret_cast<void**>(at);
+                if (get_slot &&
                     VirtualProtect(get_slot, sizeof(void*), PAGE_READWRITE,
                                    &old))
                 {
@@ -146,8 +153,8 @@ namespace trlvr
                 }
                 else
                 {
-                    log("window: game GetCursorPos import not as expected; "
-                        "the settings overlay cannot hold the camera still");
+                    log("window: the game does not import GetCursorPos; its "
+                        "camera takes the mouse from messages only");
                 }
             }
             __except(EXCEPTION_EXECUTE_HANDLER)

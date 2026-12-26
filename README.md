@@ -22,12 +22,10 @@ available.
 > about that.
 
 > [!NOTE]
-> **Version 0.0.12 Beta.** An early beta of the Anniversary port.
-> Expect rough edges. Bug reports with logs are very welcome; see
-> [Troubleshooting](#troubleshooting). What changed is in
-> [`release/RELEASE_NOTES_0.0.12.md`](release/RELEASE_NOTES_0.0.12.md); the
-> full feature list of the first release is in
-> [`release/RELEASE_NOTES_0.0.9.md`](release/RELEASE_NOTES_0.0.9.md).
+> **Version 1.0.0.** The first full release, after four betas.
+> What changed since the last one is in
+> [`release/RELEASE_NOTES_1.0.0.md`](release/RELEASE_NOTES_1.0.0.md). Bug
+> reports with logs are very welcome; see [Troubleshooting](#troubleshooting).
 
 > [!IMPORTANT]
 > **Windows may block this mod from running.**
@@ -122,8 +120,11 @@ place under both. The main menu shows the version and the runtime in use.
 - **A stable compositor hand-off.** The image given to the headset is pinned
   in video memory (the lesson from the SiN VR mod's NVIDIA crash).
 - **Picture controls**: brightness and contrast for the headset image, which
-  follow the game's own brightness setting by default, and optional
-  sharpening (`sharpening`).
+  follow the game's own brightness setting by default, sharpening, saturation,
+  vibrance, temperature, tint and fake HDR, plus lift / gamma / gain and colour
+  looks from LUT files (`travr_luts`) under the advanced settings.
+- **Ambient occlusion** (`ambient_occlusion`, off by default): soft shading in
+  corners and where things touch. It costs frame time.
 - **Movies at their real shape**: the 4:3 movies are no longer squeezed on the
   movie screen. `[vr] movie_widen_4x3 = 0` (System tab: "Movies and their
   menus at 4:3") turns this off and lets them fill the view again.
@@ -153,7 +154,9 @@ place under both. The main menu shows the version and the runtime in use.
 - **Body physics**: her chest and rear give and bounce as she moves and when
   your hands touch them.
 - **Board diorama** (`board_diorama = 1`): in `board` the tabletop world sits
-  in an open box in a dark room; grab the bar on its edge to move it.
+  in an open box in a dark room; grab the bar on its edge to move it. Or on a
+  round table in a carved stone tray that you can turn, spin and move by its
+  handles (`board_diorama_round = 1`).
 - **Theatre mode**: cutscenes, and optionally third-person play, are shown
   through a large window fixed in the room, still in 3D, instead of moving
   your view. Comfortable for anyone who finds a moving camera hard.
@@ -197,17 +200,26 @@ place under both. The main menu shows the version and the runtime in use.
   carrying items and the grapple flick.
 - **Hardcore mode** (off by default): the view turns with Lara's body through
   flips, rolls and spins instead of staying level. Not for everyone.
-- **Holster setup in game**: Settings panel → *Controls* → *Holster setup*
+- **Holster setup in game**: Settings panel → *Holster setup* (top row)
   lets you place the holsters, belt items and pouches where they suit your body.
-- **Hand calibration in game**: Settings panel → *Controls* → *Hand calibration*
+- **Hand calibration in game**: Settings panel → *Hand calibration* (top row)
   holds Lara's hands out in front of you; move each controller into its hand
   and squeeze the grip to lock it. Then aim your pistol at a target and pull
   the trigger to set your aim. A skips a step. Fixes hands and aim that do not
   line up with your controllers on any headset.
 - **Left-handed mode**, akimbo or single pistols, and three aiming styles.
+- **Plays well without gestures too** (`gesture_controls = 0`): Lara's own
+  animated hands grip what she holds on ledges, ropes and crates, the view
+  faces the ledge or crate, and drawn guns put themselves away.
+- **Gyro aiming** with a DualShock 4 or DualSense (`gyro_aim`).
 
 ### Interface and comfort
 
+- **Main menu and pause menu made for VR**: dark panels with a bronze frame and
+  gold highlight, pointed at with your controller, with Lara standing life-size
+  beside the main menu (`menu_style`, `menu_pointer`, `menu_layout`).
+- **Take a photo** (*System* tab): a wide flat picture, up to 3840x2160, saved
+  in the `photos` folder next to the game.
 - **HUD on its own layer**, drawn at a comfortable size with a gentle head
   follow, and by default locked at a set height so you glance down at it like
   a dashboard (`hud_lock_height`, `hud_height_degrees`); menus are
@@ -321,6 +333,7 @@ Touch-style controllers (Reverb G2, Quest, Rift):
 | Left stick | Move |
 | Left stick click / double click / hold | Gear menu / recentre the view / pause (Oculus Touch: the left menu button) |
 | Both sticks held in | Settings panel (Oculus Touch: hold the left menu button) |
+| Reverb G2 menu buttons | Left: pause, hold for the settings panel. Right: items screen, hold to recentre. Microsoft's own WMR driver keeps these buttons for SteamVR. With the Oasis driver they work with `vr_runtime = openvr` only: SteamVR's OpenXR does not pass them on |
 | Right stick | Turn |
 | Right stick click / hold | Switch weapons / switch view |
 | Left trigger | Action, interact, pull the grapple |
@@ -335,8 +348,9 @@ Touch-style controllers (Reverb G2, Quest, Rift):
 The gear menu: click the left stick, then push it towards an item (up
 medipack, down switch weapon). In menus a click goes back.
 
-Anniversary has no grenades, flares, binoculars, personal light or PDA, so
-the buttons the Legend layout gives those do nothing here.
+Anniversary has no grenades, flares, binoculars or personal light, so the
+buttons the Legend layout gives those do nothing here. Where a layout says PDA,
+it opens Anniversary's items screen.
 
 Index, WMR and per-controller details are in
 [`release/VR CONTROLLER BINDINGS.txt`](release/VR%20CONTROLLER%20BINDINGS.txt).
@@ -373,6 +387,24 @@ With `gesture_controls = 1` (the default) the grips become your hands. In first 
 holsters at the hips and over the shoulders, the grapple on the belt, the
 medipack pouch, levers and buttons, and climbing with your hands. The action trigger aims with a gun out and acts otherwise. X, the long
 press on Y and the long press on the right stick give way to gestures.
+
+### Gyro aiming with a PlayStation pad
+
+`gyro_aim = 1` under `[controls]` (or "Gyro aiming" in the settings panel, then
+restart the game) aims the guns by turning a DualShock 4 or DualSense, apart
+from where you look. Connect the pad before starting the game; the game then
+sees it as an Xbox pad (cross = A, circle = B, square = X, triangle = Y).
+
+- The aim starts in the middle of your view when the guns come out. The
+  touchpad click brings it back there.
+- `gyro_sensitivity` (1 = the aim turns as far as the pad) and
+  `gyro_limit_degrees` (how far it may leave the middle of the view).
+- While you play on the pad, Hands on controllers and Gesture controls are off;
+  they return when you use the VR controllers.
+- Lay the pad still for a second now and then if the aim drifts: that is when it
+  learns its drift.
+- Over Bluetooth, other programs that read the pad through DirectInput may get
+  nothing from it until it is reconnected.
 
 ### Developer keys
 
@@ -429,6 +461,9 @@ first and third person at any time in gameplay.
 | `first_person_body` | `full` | `full` draws Lara's whole body below the view; `hands` only her hands |
 | `third_person_mode` | `all` | `classic`, `shoulder` or `board`; `all` makes the right-stick long press cycle classic → shoulder → board → first person |
 | `left_handed` | `0` | Main hand on the left; swaps the triggers' roles |
+| `mirror_controls` | `0` | Swaps the thumbsticks (and their clicks), face buttons and trackpads between the controllers; with `left_handed`, fully mirrored controls |
+| `weapon_draw` | `auto` | First person with `gesture_controls = 0`: `auto` = the grip draws the guns and they go away 5 seconds after their last use; `hold` = only while the grip is held |
+| `start_view` | (from `first_person`) | The view you start in: `first`, `classic`, `shoulder` or `board` |
 | `cutscene_mode` | `normal` | `theatre` shows cutscenes through a window fixed in the room; `normal` plays them in the world |
 | `gameplay_theatre` | `0` | Third-person play through the same window (`board` excluded) |
 | `theatre_backdrop` | `000000` | Colour of the room round the window (a chroma-key colour suits passthrough) |
@@ -446,6 +481,8 @@ first and third person at any time in gameplay.
 | `aim_mode` | `hand` | `hands` aims between both pistols; `hands_head` mixes in the headset |
 | `two_handed_mode` | `auto` | Long-gun foregrip: `auto` (bring the hand close), `toggle`, `hold` |
 | `turn_mode` | `smooth` | `snap` turns by `snap_turn_degrees` (30) |
+| `push_faces_object` | `1` | First person: the view faces a crate or cage while Lara holds it, and the turn stick moves it sideways instead of turning you |
+| `face_ledges` | `1` | First person with gestures off: the view turns to a ledge Lara catches, and with her round its corners |
 | `comfort_vignette` | `off` | `jumps` or `full` darkens the edge of view while moving |
 | `physical_crouch` | `1` | Crouch for real to crouch |
 | `auto_secure_catch` | `off` | One-hand catches secure themselves: `bars` (swing bars only) or `all` (ledges and bars) |
@@ -463,6 +500,14 @@ first and third person at any time in gameplay.
 | `sharpening` | `0` | Sharpening of the headset image, 0 (off) to 1 |
 | `god_stretch_range` | `0` | Board view: metres your god hands reach out past your real arm (0 = off) |
 | `ui_scale` | `0.6` | Size of menus, loading screens and movies |
+| `photo_fov` | `110` | How wide the pictures of *System → Take a photo* are, degrees (60 to 116). They are saved as PNG in the `photos` folder next to the game |
+| `ambient_occlusion` / `ambient_occlusion_radius` | `0` / `0.5` | Soft shading in corners and where things touch, `0` (off) to `1`, and its reach in metres (System > Picture) |
+| `menu_distance` | `2` | Metres to the main and pause menu panel (0 = the old flat picture) |
+| `menu_pointer` | `1` | Point at the menus with a controller; the trigger clicks |
+| `menu_style` / `menu_opacity` / `menu_blur` | `1` / `0.85` / `1` | The dark panels with a bronze frame and gold highlight, how dark they are, and the blur behind them |
+| `menu_layout` / `menu_turn` | `1` / `8` | The main menu laid out for VR, and how far the menu is turned to your right (degrees) |
+| `menu_lara_distance` / `menu_lara_side` / `menu_lara_turn` / `menu_lara_up` | `2.2` / `30` / `0` / `0` | Where Lara stands on the main menu: metres away, degrees to your left, turned on the spot, metres up |
+| `menu_scene_turn` / `menu_model_distance` | `0` / `0.75` | Turns the scenery; the outfit preview's distance as a share of `menu_distance` |
 | `hud_scale` | `0.6` | Size of the gameplay HUD |
 | `hud_follow_degrees` | `90` | The gameplay HUD stays put while you look within this many degrees of it, then glides back in front (0 = use `hud_follow`) |
 | `hud_follow` | `0.85` | With `hud_follow_degrees = 0`: how closely the HUD follows your head (1 = locked) |
@@ -588,6 +633,7 @@ d3d9.dll   d3d9_dxvk.dll   openxr_loader.dll   openvr_api.dll   travr_launcher.e
 travr_actions.json   bindings_*.json
 travr.ini   travr.log*   travr_crash.dmp*   tra_vr.exe
 travr_launcher.log   tra_vr_d3d9.log
+travr_models\   travr_luts\   (and photos\, if you do not want to keep them)
 ```
 
 On GOG, rename `D3D9.dll.gog-dxwrapper` back to `D3D9.dll`. The game's own

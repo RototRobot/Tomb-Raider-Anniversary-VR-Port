@@ -219,6 +219,8 @@ namespace trlvr
     // True only during the retail LedgeClimb pull-up animation, after the
     // hanging state has released the tracked hand anchors.
     bool camera_first_person_ledge_climbing();
+    // She holds a crate and the view is locked to it: no stick turning.
+    bool camera_first_person_push_locked();
     bool camera_first_person_vine_climbing();
     // First-person Lara's height (instance position z, metres), for the
     // vine stroke log. False when not available.
@@ -257,6 +259,11 @@ namespace trlvr
     int camera_first_person_gpu_hand_draw(int hand);
     void camera_first_person_gpu_hand_draw_end(int previous);
     int camera_first_person_current_gpu_hand();
+    // The height of the solid ground under a point of the game's world, at
+    // most `range` units down.
+    bool camera_floor_below(const float from[3], float range, float* z);
+    // A 3D model is being held in front of the main menu's panel.
+    bool camera_menu_model_up();
     int camera_first_person_hand_render_state_mark();
     void camera_first_person_gpu_frame_end();
     void camera_first_person_ledge_grip_input(bool left, bool down,

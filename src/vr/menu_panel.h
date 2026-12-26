@@ -1,4 +1,6 @@
 #pragma once
+#include "vr_math.h"
+
 // The settings overlay in the headset (ported from the Underworld mod):
 // where its panel goes in the room, and the menu button's hold-to-open.
 // Pure logic, tested in mathtest; vr_submit.cpp draws the panel and
@@ -32,6 +34,49 @@ namespace trlvr
 
     // Half its width for a panel width_degrees wide at distance metres.
     float menu_panel_half_size(float distance, float width_degrees);
+
+    // An eye as a rigid pose in tracking space: position and row-major
+    // rotation whose columns are its right, up and back axes.
+    struct MenuEyePose
+    {
+        float pos[3];
+        float rot[9];
+    };
+
+    // The game's menu layer as a real panel in the room: maps its flat clip
+    // coordinates (x, y in -1..1 times w; z is dropped) onto the panel at
+    // half_w x half_h metres and through the eye's frustum (tangents as
+    // EyeInfo has them). Row vectors, like the rest of vr_math.
+    Mat4 menu_panel_clip(const MenuPanelPose& pose, float half_w, float half_h,
+                         const MenuEyePose& eye, float tan_left,
+                         float tan_right, float tan_top, float tan_bottom,
+                         float near_z, float far_z);
+
+    // Tracking space to the eye's clip space, as menu_panel_clip.
+    Mat4 menu_eye_clip(const MenuEyePose& eye, float tan_left,
+                       float tan_right, float tan_top, float tan_bottom,
+                       float near_z, float far_z);
+
+    // Where a ray (from, unit direction) meets the panel's plane, in panel
+    // coordinates (u, v = 0,0 top left, 1,1 bottom right; may lie outside).
+    // False when it points away from the panel or along it.
+    bool menu_panel_ray(const MenuPanelPose& pose, float half_w, float half_h,
+                        const float from[3], const float direction[3],
+                        float* u, float* v, float hit[3]);
+
+    // One clickable row of a game menu: its area (0..1, y down) and what
+    // it belongs to. Rows of one entry share `item`.
+    struct MenuRow
+    {
+        float x0, y0, x1, y1;
+        const void* item;
+    };
+
+    // The game makes a row clickable only over its text. Grows every row to
+    // the highlight bar's width (bar_x0..bar_x1) and height, stopping half
+    // way to the neighbouring entries so no point lies in two of them.
+    void menu_rows_widen(MenuRow* rows, int count, float bar_x0, float bar_x1,
+                         float bar_height);
 
     // The menu (pause) button with hold-to-open. With the overlay closed
     // and hold_seconds > 0 the button does not reach the game while it is

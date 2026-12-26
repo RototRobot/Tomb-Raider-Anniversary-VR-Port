@@ -192,6 +192,10 @@ namespace trlvr
         // third_person_mode = all: start in classic, and the view switch
         // cycles classic -> shoulder -> board -> first person (2026-10-06).
         bool view_cycle_all = true;
+        // [vr] start_view (2026-12-22): the view a session starts in --
+        // 0 first person, 1 classic, 2 shoulder, 3 board. Not set: from
+        // first_person and third_person_mode as before.
+        int start_view = 1;
         float third_person_smoothing = 0.12f;   // seconds
         // Seconds a view switch takes to glide from one view to the next
         // (position and world scale); 0 cuts.
@@ -213,6 +217,11 @@ namespace trlvr
         float picture_contrast = 1.0f;
         // CAS sharpening of the headset image, 0 (off) .. 1.
         float sharpening = 0.0f;
+        // Screen space ambient occlusion: strength 0 (off) .. 1, reach in
+        // metres, and a test view of the shading alone.
+        float ambient_occlusion = 0.0f;
+        float ambient_occlusion_radius = 0.5f;
+        bool ambient_occlusion_show = false;
         // Saturation (0 .. 2, 1 = unchanged) and fake HDR (local tone
         // mapping, 0 off .. 1) of the headset image (2026-12-18).
         float picture_saturation = 1.0f;
@@ -524,6 +533,31 @@ namespace trlvr
 
         bool ui_passthrough = true;
         bool menu_world_locked = true;
+        // The main and pause menus as a panel in the room this many metres
+        // away (0 = as before: no depth, like a picture at infinity).
+        float menu_distance = 2.0f;
+        // Point at the menus with a controller: a laser moves the game's own
+        // menu cursor, the trigger clicks.
+        bool menu_pointer = true;
+        // The dark, bronze-framed look of the main and pause menus. Off: the
+        // game's own. How dark its panels are (0..1), and the scene behind
+        // them blurred.
+        bool menu_style = true;
+        float menu_opacity = 0.85f;
+        bool menu_blur = true;
+        // The main menu laid out for VR: the menu turned to the right, Lara
+        // on the left (metres away, degrees to the left, degrees turned on
+        // the spot, metres up), the scenery turned (degrees).
+        bool menu_layout = true;
+        float menu_turn = 8.0f;
+        float menu_lara_distance = 2.2f;
+        float menu_lara_side = 30.0f;
+        float menu_lara_turn = 0.0f;
+        float menu_lara_up = 0.0f;
+        float menu_model_distance = 0.75f;  // outfit preview, share of menu_distance
+        float menu_scene_turn = 0.0f;
+        // How wide a saved photo looks, degrees across (photo.h).
+        float photo_fov = 110.0f;
         // The in-game pause menu: true pins it
         // level in the room at the heading the head had when it opened.
         bool pause_world_locked = true;
@@ -627,6 +661,15 @@ namespace trlvr
         // Left-handed: long guns and the aim ray use the left controller and
         // the triggers swap (left fires; right does Action / precision aim).
         bool left_handed = false;
+        // [controls] mirror_controls (French tester 2026-12-22): the two
+        // controllers' thumbsticks (and their clicks), face buttons and
+        // trackpads swap hands, for full southpaw play with left_handed.
+        // Triggers follow left_handed; grips stay with their hand.
+        bool mirror_controls = false;
+        // [controls] weapon_draw (user 2026-12-26), first person with gesture
+        // controls off: auto = the lock-on grip draws the guns and they go
+        // away 5 s after their last use; hold = only while it is held.
+        bool draw_auto = true;
         // Gripping near a long gun's fore-end with the free hand steadies it:
         // the gun then points from the trigger hand toward that hand.
         bool two_handed_guns = true;
@@ -640,6 +683,8 @@ namespace trlvr
         // First-person turning on the right stick: smooth (false) or snap
         // turns of snap_turn_degrees.
         bool snap_turn = false;
+        bool face_ledges = true;        // the view turns to a caught ledge
+        bool push_faces_object = true;  // the view faces a crate being moved
         // Right stick turning reversed (left pushes turn right).
         bool invert_turn = false;
         float snap_turn_degrees = 30.0f;
@@ -668,6 +713,13 @@ namespace trlvr
         // First-person weapons aim along the right controller instead of
         // the headset centre ray.
         bool controller_aim = true;
+        // Gyro aiming with a PlayStation pad (gyro_pad.cpp), started with
+        // the game: the guns aim where the pad points, apart from the head.
+        // Its turn times gyro_sensitivity; never further than
+        // gyro_limit_degrees from the middle of the view.
+        bool gyro_aim = false;
+        float gyro_sensitivity = 1.0f;
+        float gyro_limit_degrees = 40.0f;
         // Replace the game's flat combat reticles with a 3D crosshair at the
         // point the shot will actually hit (first person only).
         bool vr_crosshair = true;
@@ -695,6 +747,10 @@ namespace trlvr
     void config_set_theatre(int mode);
     // 0 classic, 1 shoulder, 2 board, 3 all (the view switch cycles them).
     void config_set_third_person_mode(int mode);
+    // 0 first person, 1 classic, 2 shoulder, 3 board.
+    void config_set_start_view(int view);
+    void config_set_mirror_controls(bool on);
+    void config_set_draw_auto(bool on);
     // 0 both, 1 stick, 2 sliders.
     void config_set_tp_scale_control(int mode);
     // 0 controller, 1 interaction; also presets gear_menu and tp_scale_control.

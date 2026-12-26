@@ -48,6 +48,8 @@ namespace trlvr
             { L"vr", L"picture_contrast", L"1" },
             { L"vr", L"picture_follow_game", L"1" },
             { L"vr", L"sharpening", L"0" },
+            { L"vr", L"ambient_occlusion", L"0" },
+            { L"vr", L"ambient_occlusion_radius", L"0.5" },
             { L"vr", L"picture_saturation", L"1" },
             { L"vr", L"picture_fake_hdr", L"0" },
             { L"vr", L"picture_temperature", L"0" },
@@ -260,6 +262,20 @@ namespace trlvr
             { L"vr", L"first_person_smoothing", L"0.08" },
             { L"vr", L"ui_passthrough", L"1" },
             { L"vr", L"menu_world_locked", L"1" },
+            { L"vr", L"menu_distance", L"2" },
+            { L"vr", L"menu_pointer", L"1" },
+            { L"vr", L"menu_style", L"1" },
+            { L"vr", L"menu_opacity", L"0.85" },
+            { L"vr", L"menu_blur", L"1" },
+            { L"vr", L"menu_layout", L"1" },
+            { L"vr", L"menu_turn", L"8" },
+            { L"vr", L"menu_lara_distance", L"2.2" },
+            { L"vr", L"menu_lara_side", L"30" },
+            { L"vr", L"menu_lara_turn", L"0" },
+            { L"vr", L"menu_lara_up", L"0" },
+            { L"vr", L"menu_model_distance", L"0.75" },
+            { L"vr", L"menu_scene_turn", L"0" },
+            { L"vr", L"photo_fov", L"110" },
             { L"vr", L"pause_world_locked", L"1" },
             { L"vr", L"hide_gameplay_hud", L"0" },
             { L"vr", L"tp_scale_control", L"sliders" },
@@ -282,10 +298,14 @@ namespace trlvr
 
             { L"controls", L"controllers", L"1" },
             { L"controls", L"left_handed", L"0" },
+            { L"controls", L"mirror_controls", L"0" },
+            { L"controls", L"weapon_draw", L"auto" },
             { L"controls", L"two_handed_guns", L"1" },
             { L"controls", L"pistol_mode", L"akimbo" },
             { L"controls", L"aim_mode", L"hand" },
             { L"controls", L"turn_mode", L"smooth" },
+            { L"controls", L"push_faces_object", L"1" },
+            { L"controls", L"face_ledges", L"1" },
             { L"controls", L"snap_turn_degrees", L"30" },
             { L"controls", L"invert_turn", L"0" },
             { L"controls", L"smooth_turn_speed", L"120" },
@@ -298,6 +318,9 @@ namespace trlvr
             { L"controls", L"two_handed_radius", L"0.15" },
             { L"controls", L"two_handed_release_radius", L"0.22" },
             { L"controls", L"controller_aim", L"1" },
+            { L"controls", L"gyro_aim", L"0" },
+            { L"controls", L"gyro_sensitivity", L"1.0" },
+            { L"controls", L"gyro_limit_degrees", L"40" },
             { L"controls", L"vr_crosshair", L"1" },
             { L"vr", L"view_prescale_fix", L"1" },
             { L"controls", L"look_speed", L"900" },
@@ -449,6 +472,10 @@ namespace trlvr
             L"; inches tall on a tabletop world); all = start in classic and let\r\n"
             L"; the view switch cycle classic, shoulder, board, first person.\r\n"
             L"third_person_mode = all\r\n"
+            L"; The view the game starts in: first, classic, shoulder or board.\r\n"
+            L"; Left out: first person if first_person = 1, else the third-person\r\n"
+            L"; mode above (classic with all).\r\n"
+            L"; start_view = classic\r\n"
             L"; Seconds the third-person camera position takes to catch up.\r\n"
             L"third_person_smoothing = 0.12\r\n"
             L"; Reset view puts each third-person camera back to these defaults\r\n"
@@ -847,6 +874,32 @@ namespace trlvr
             L"ui_passthrough = 1\r\n"
             L"; Menus stay where they opened; the gameplay HUD follows the headset.\r\n"
             L"menu_world_locked = 1\r\n"
+            L"; The main and pause menus are a panel this many metres away (0.5 to\r\n"
+            L"; 10). 0 = the old way, with no depth.\r\n"
+            L"menu_distance = 2\r\n"
+            L"; 1 = point at the menus with a controller, the trigger clicks.\r\n"
+            L"menu_pointer = 1\r\n"
+            L"; 1 = the main and pause menus in a dark panel with a bronze frame and\r\n"
+            L"; highlight. 0 = the game's own look.\r\n"
+            L"menu_style = 1\r\n"
+            L"; How dark those panels are (0.2 to 1); 1 = blur what is behind them.\r\n"
+            L"menu_opacity = 0.85\r\n"
+            L"menu_blur = 1\r\n"
+            L"; 1 = the main menu laid out for VR: the menu turned right (degrees),\r\n"
+            L"; Lara beside it (metres away, degrees to the left, turned on the spot,\r\n"
+            L"; metres up), the scenery turned. 0 = as on a monitor.\r\n"
+            L"menu_layout = 1\r\n"
+            L"menu_turn = 8\r\n"
+            L"menu_lara_distance = 2.2\r\n"
+            L"menu_lara_side = 30\r\n"
+            L"menu_lara_turn = 0\r\n"
+            L"menu_lara_up = 0\r\n"
+            L"; the outfit screen's preview Lara: her distance as a share of\r\n"
+            L"; menu_distance (0.4..1, 1 = in the menu's own plane)\r\n"
+            L"menu_model_distance = 0.75\r\n"
+            L"menu_scene_turn = 0\r\n"
+            L"; How wide the pictures of \"Take a photo\" are, degrees (60..116).\r\n"
+            L"photo_fov = 110\r\n"
             L"; 1 = the pause menu stays level in the room where you were looking\r\n"
             L"; when it opened; 0 = it follows the headset (head-locked).\r\n"
             L"pause_world_locked = 1\r\n"
@@ -942,6 +995,14 @@ namespace trlvr
             L"; 1 = left-handed: long guns and aiming follow the left controller,\r\n"
             L"; the left trigger fires and the right trigger does Action/aim.\r\n"
             L"left_handed = 0\r\n"
+            L"; 1 = swap the controllers' thumbsticks (and stick clicks), face\r\n"
+            L"; buttons and trackpads between hands, for full left-handed play\r\n"
+            L"; together with left_handed. Grips stay with their hand.\r\n"
+            L"mirror_controls = 0\r\n"
+            L"; First person with gesture_controls = 0: auto = the lock-on grip\r\n"
+            L"; draws the guns and they go away 5 seconds after their last use;\r\n"
+            L"; hold = they are out only while the grip is held.\r\n"
+            L"weapon_draw = auto\r\n"
             L"; 1 = grip with the free hand near a long gun's front to hold it\r\n"
             L"; two-handed; the gun and aim then pivot toward that hand.\r\n"
             L"two_handed_guns = 1\r\n"
@@ -956,6 +1017,12 @@ namespace trlvr
             L"; smooth = the right stick turns continuously; snap = it turns in\r\n"
             L"; steps of snap_turn_degrees (first person).\r\n"
             L"turn_mode = smooth\r\n"
+            L"; 1 = first person: while Lara holds a crate or cage the view faces\r\n"
+            L"; it and the stick does not turn you; looking about stays free.\r\n"
+            L"push_faces_object = 1\r\n"
+            L"; 1 = first person with gesture_controls = 0: the view turns to\r\n"
+            L"; the ledge when Lara catches one or goes round its corner.\r\n"
+            L"face_ledges = 1\r\n"
             L"snap_turn_degrees = 30\r\n"
             L"; 1 = the right stick turns the other way.\r\n"
             L"invert_turn = 0\r\n"
@@ -986,6 +1053,14 @@ namespace trlvr
             L"two_handed_release_radius = 0.22\r\n"
             L"; First person: aim weapons with the right controller, not the headset.\r\n"
             L"controller_aim = 1\r\n"
+            L"; 1 = aim the guns by turning a PlayStation pad (DualShock 4 or\r\n"
+            L"; DualSense), apart from where you look. Connect it before the\r\n"
+            L"; game starts; the game then sees it as an Xbox pad. The touchpad\r\n"
+            L"; click brings the aim back to the middle of the view.\r\n"
+            L"gyro_aim = 0\r\n"
+            L"gyro_sensitivity = 1.0\r\n"
+            L"; How far (degrees) the aim may leave the middle of the view.\r\n"
+            L"gyro_limit_degrees = 40\r\n"
             L"; First person: 3D crosshair at the impact point replaces the game's reticles.\r\n"
             L"vr_crosshair = 1\r\n"
             L"look_speed = 900\r\n"
@@ -1214,6 +1289,30 @@ namespace trlvr
         config_set_tp_scale_control(interaction ? 2 : 1);
     }
 
+    void config_set_start_view(int view)
+    {
+        if (view < 0 || view > 3)
+            view = 1;
+        g_config.start_view = view;
+        g_config.first_person = view == 0;
+        static const wchar_t* const kNames[4] = {
+            L"first", L"classic", L"shoulder", L"board" };
+        save_setting(L"vr", L"start_view", kNames[view]);
+        save_setting(L"vr", L"first_person", view == 0 ? L"1" : L"0");
+    }
+
+    void config_set_mirror_controls(bool on)
+    {
+        g_config.mirror_controls = on;
+        save_setting(L"controls", L"mirror_controls", on ? L"1" : L"0");
+    }
+
+    void config_set_draw_auto(bool on)
+    {
+        g_config.draw_auto = on;
+        save_setting(L"controls", L"weapon_draw", on ? L"auto" : L"hold");
+    }
+
     void config_set_third_person_mode(int mode)
     {
         g_config.view_cycle_all = mode == 3;
@@ -1408,6 +1507,18 @@ namespace trlvr
                 _wcsicmp(mode, L"shoulder") == 0 ? 1
                 : _wcsicmp(mode, L"board") == 0 ? 2 : 0;
             g_config.view_cycle_all = _wcsicmp(mode, L"all") == 0;
+            wchar_t start[32] = {};
+            GetPrivateProfileStringW(L"vr", L"start_view", L"", start, 32,
+                                     path);
+            g_config.start_view =
+                _wcsicmp(start, L"first") == 0 ? 0
+                : _wcsicmp(start, L"classic") == 0 ? 1
+                : _wcsicmp(start, L"shoulder") == 0 ? 2
+                : _wcsicmp(start, L"board") == 0 ? 3
+                : g_config.first_person ? 0
+                : g_config.view_cycle_all ? 1
+                : g_config.third_person_mode + 1;
+            g_config.first_person = g_config.start_view == 0;
             auto clamp_read = [&](const wchar_t* key, const wchar_t* def,
                                   float lo, float hi, float fallback) {
                 const float v = read_float(L"vr", key, def, path);
@@ -1484,6 +1595,14 @@ namespace trlvr
             ? (value < 0.5f ? 0.5f : value > 2.0f ? 2.0f : value) : 1.0f;
         g_config.picture_follow_game =
             read_bool(L"vr", L"picture_follow_game", true, path);
+        value = read_float(L"vr", L"ambient_occlusion", L"0", path);
+        g_config.ambient_occlusion = std::isfinite(value)
+            ? (value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value) : 0.0f;
+        value = read_float(L"vr", L"ambient_occlusion_radius", L"0.5", path);
+        g_config.ambient_occlusion_radius = std::isfinite(value)
+            ? (value < 0.1f ? 0.1f : value > 1.5f ? 1.5f : value) : 0.5f;
+        g_config.ambient_occlusion_show =
+            read_bool(L"vr", L"ambient_occlusion_show", false, path);
         value = read_float(L"vr", L"sharpening", L"0", path);
         g_config.sharpening = std::isfinite(value)
             ? (value < 0.0f ? 0.0f : value > 1.0f ? 1.0f : value) : 0.0f;
@@ -1815,6 +1934,39 @@ namespace trlvr
             value >= 0.0f && value <= 1.0f ? value : 0.08f;
         g_config.ui_passthrough = read_bool(L"vr", L"ui_passthrough", true, path);
         g_config.menu_world_locked = read_bool(L"vr", L"menu_world_locked", true, path);
+        value = read_float(L"vr", L"menu_distance", L"2", path);
+        g_config.menu_distance = value <= 0.0f ? 0.0f
+            : value < 0.5f ? 0.5f : value > 10.0f ? 10.0f
+            : value == value ? value : 2.0f;
+        g_config.menu_pointer = read_bool(L"vr", L"menu_pointer", true, path);
+        g_config.menu_layout = read_bool(L"vr", L"menu_layout", true, path);
+        g_config.menu_style = read_bool(L"vr", L"menu_style", true, path);
+        g_config.menu_blur = read_bool(L"vr", L"menu_blur", true, path);
+        value = read_float(L"vr", L"menu_opacity", L"0.85", path);
+        g_config.menu_opacity =
+            value >= 0.2f && value <= 1.0f ? value : 0.85f;
+        value = read_float(L"vr", L"menu_turn", L"8", path);
+        g_config.menu_turn = value >= -60.0f && value <= 60.0f ? value : 8.0f;
+        value = read_float(L"vr", L"menu_lara_distance", L"2.2", path);
+        g_config.menu_lara_distance =
+            value >= 0.5f && value <= 10.0f ? value : 2.2f;
+        value = read_float(L"vr", L"menu_lara_side", L"30", path);
+        g_config.menu_lara_side =
+            value >= -180.0f && value <= 180.0f ? value : 30.0f;
+        value = read_float(L"vr", L"menu_lara_turn", L"0", path);
+        g_config.menu_lara_turn =
+            value >= -180.0f && value <= 180.0f ? value : 0.0f;
+        value = read_float(L"vr", L"menu_lara_up", L"0", path);
+        g_config.menu_lara_up = value >= -1.5f && value <= 1.5f ? value : 0.0f;
+        value = read_float(L"vr", L"menu_model_distance", L"0.75", path);
+        g_config.menu_model_distance =
+            value >= 0.4f && value <= 1.0f ? value : 0.75f;
+        value = read_float(L"vr", L"photo_fov", L"110", path);
+        g_config.photo_fov =
+            value >= 60.0f && value <= 116.0f ? value : 110.0f;
+        value = read_float(L"vr", L"menu_scene_turn", L"0", path);
+        g_config.menu_scene_turn =
+            value >= -180.0f && value <= 180.0f ? value : 0.0f;
         g_config.pause_world_locked =
             read_bool(L"vr", L"pause_world_locked", true, path);
         g_config.hide_gameplay_hud =
@@ -1928,6 +2080,14 @@ namespace trlvr
         }
         g_config.left_handed =
             read_bool(L"controls", L"left_handed", false, path);
+        g_config.mirror_controls =
+            read_bool(L"controls", L"mirror_controls", false, path);
+        {
+            wchar_t draw[32] = {};
+            GetPrivateProfileStringW(L"controls", L"weapon_draw", L"auto",
+                                     draw, 32, path);
+            g_config.draw_auto = _wcsicmp(draw, L"hold") != 0;
+        }
         g_config.two_handed_guns =
             read_bool(L"controls", L"two_handed_guns", true, path);
         {
@@ -1944,6 +2104,10 @@ namespace trlvr
             GetPrivateProfileStringW(L"controls", L"turn_mode", L"smooth",
                                      turn, 32, path);
             g_config.snap_turn = _wcsicmp(turn, L"snap") == 0;
+            g_config.face_ledges =
+                read_bool(L"controls", L"face_ledges", true, path);
+            g_config.push_faces_object =
+                read_bool(L"controls", L"push_faces_object", true, path);
             g_config.invert_turn = read_bool(L"controls", L"invert_turn",
                                              false, path);
             const float degrees = read_float(L"controls",
@@ -1999,6 +2163,13 @@ namespace trlvr
                     g_config.two_handed_radius + 0.03f;
         }
         g_config.look_vertical = read_bool(L"controls", L"look_vertical", true, path);
+        g_config.gyro_aim = read_bool(L"controls", L"gyro_aim", false, path);
+        value = read_float(L"controls", L"gyro_sensitivity", L"1.0", path);
+        g_config.gyro_sensitivity =
+            value >= 0.2f && value <= 5.0f ? value : 1.0f;
+        value = read_float(L"controls", L"gyro_limit_degrees", L"40", path);
+        g_config.gyro_limit_degrees =
+            value >= 10.0f && value <= 80.0f ? value : 40.0f;
         g_config.controller_aim =
             read_bool(L"controls", L"controller_aim", true, path);
         g_config.vr_crosshair =

@@ -1,5 +1,6 @@
 #include <cmath>
 #include "overlay.h"
+#include "../vr/vr_submit.h"
 #include "window.h"
 
 #include "../common/config.h"
@@ -8,6 +9,7 @@
 #include "../vr/vr_backend.h"
 #include "../vr/tr7_menu_hook.h"
 #include "../vr/camera_head.h"
+#include "../vr/vr_input.h"
 #include "../vr/ui_space.h"
 #include "../vr/reflection_stereo.h"
 #include "../vr/water_stereo.h"
@@ -752,6 +754,58 @@ namespace trlvr
                        "when it opened, like the main menu. Off: it follows "
                        "the headset. The gameplay HUD has its own HUD follow "
                        "above.");
+            toggle("Point at menus", &c.menu_pointer, L"vr", L"menu_pointer",
+                   "Point a controller at the game's main and pause menus and "
+                   "pull its trigger to click. The thumbstick and buttons "
+                   "still work.");
+            slider("Menu distance", &c.menu_distance, 0.5f, 10.0f, "%.1f m",
+                   L"vr", L"menu_distance",
+                   "How far away the main and pause menus are. They keep the "
+                   "same apparent size.");
+            toggle("VR menu look", &c.menu_style, L"vr", L"menu_style",
+                   "On: the main and pause menus in a dark panel with a "
+                   "bronze frame and gold highlight. Off: the game's own "
+                   "look.");
+            if (c.menu_style)
+            {
+                slider("Menu darkness", &c.menu_opacity, 0.2f, 1.0f, "%.2f",
+                       L"vr", L"menu_opacity",
+                       "How dark the menu panels are. 1 = nothing behind them "
+                       "shows through.");
+                toggle("Blur behind menus", &c.menu_blur, L"vr", L"menu_blur",
+                       "Blurs what shows through the menu panels.");
+            }
+            toggle("Main menu laid out for VR", &c.menu_layout, L"vr",
+                   L"menu_layout",
+                   "On: the main menu turned to the right, "
+                   "Lara standing on the left. Off: where "
+                   "the game puts them on a monitor.");
+            if (c.menu_layout)
+            {
+                slider("Menu to the right", &c.menu_turn, -60.0f, 60.0f,
+                       "%.0f deg", L"vr", L"menu_turn",
+                       "How far the main menu is turned to your right.");
+                slider("Lara's distance", &c.menu_lara_distance, 0.5f, 10.0f,
+                       "%.1f m", L"vr", L"menu_lara_distance",
+                       "How far from you Lara stands on the main menu.");
+                slider("Lara to the left", &c.menu_lara_side, -180.0f,
+                       180.0f, "%.0f deg", L"vr", L"menu_lara_side",
+                       "How far to your left she stands.");
+                slider("Lara turned", &c.menu_lara_turn, -180.0f, 180.0f,
+                       "%.0f deg", L"vr", L"menu_lara_turn",
+                       "Turns her on the spot.");
+                slider("Lara up / down", &c.menu_lara_up, -1.5f, 1.5f,
+                       "%.2f m", L"vr", L"menu_lara_up",
+                       "Raises or lowers her if her feet miss the floor.");
+                slider("Outfit preview distance", &c.menu_model_distance,
+                       0.4f, 1.0f, "%.2f", L"vr", L"menu_model_distance",
+                       "How far the outfit screen's preview Lara stands, as "
+                       "a share of the menu's distance. She keeps her place "
+                       "and size against the menu.");
+                slider("Scenery turn", &c.menu_scene_turn, -180.0f, 180.0f,
+                       "%.0f deg", L"vr", L"menu_scene_turn",
+                       "Turns the scenery round you.");
+            }
             toggle("Hide the gameplay HUD", &c.hide_gameplay_hud, L"vr",
                    L"hide_gameplay_hud",
                    "Turns off the head-locked gameplay HUD (health, ammo, "
@@ -785,6 +839,20 @@ namespace trlvr
                 camera_set_third_person_mode(mode);
             }
             help("All four in turn: Classic, Shoulder, Board, First person.");
+            int start = c.start_view;
+            if (ImGui::Combo("Start in", &start,
+                             "First person\0Classic\0Shoulder\0Board\0"))
+            {
+                config_set_start_view(start);
+                // A pair has one third-person view: the start one becomes it.
+                if (start >= 1 && !c.view_cycle_all)
+                {
+                    config_set_third_person_mode(start - 1);
+                    camera_set_third_person_mode(start - 1);
+                }
+            }
+            help("The view the game starts in (from the next level load or "
+                 "start). The view switch still changes it while you play.");
             if (!g_adv)
                 return;
             slider("Glide between views", &c.view_transition_seconds, 0.0f,
@@ -2016,6 +2084,23 @@ namespace trlvr
                 config_set_left_handed(lefty);
             help("Long guns and aiming follow the left controller; the left "
                  "trigger fires and the right does Action/aim.");
+            bool mirror = c.mirror_controls;
+            if (ImGui::Checkbox("Swap sticks and buttons", &mirror))
+                config_set_mirror_controls(mirror);
+            help("Swaps the thumbsticks (and their clicks), face buttons and "
+                 "trackpads between the controllers: with Left-handed on, a "
+                 "full mirror of the controls. Grips stay with their hand.");
+            {
+                int draw = c.draw_auto ? 1 : 0;
+                ImGui::BeginDisabled(c.gesture_controls);
+                if (ImGui::Combo("Draw guns", &draw, "Hold\0Auto\0"))
+                    config_set_draw_auto(draw == 1);
+                ImGui::EndDisabled();
+                help("First person with Gesture controls off. Auto: the grip "
+                     "draws the guns, and they go away 5 seconds after you "
+                     "last use them. Hold: they are out only while the grip "
+                     "is held. Third person always uses Hold.");
+            }
             int aim = c.aim_mode;
             if (ImGui::Combo("Aim with", &aim,
                              "Main hand\0Both hands\0Hands and head\0"))
@@ -2047,28 +2132,13 @@ namespace trlvr
                 const bool body = c.hand_body_collision;
                 int mode = world ? (body ? 2 : 1) : (body ? 3 : 0);
                 if (ImGui::Combo("Hand collision", &mode,
-                                 "Off\0On\0On + body\0Body only\0"))
+                                 "Off\0Walls and floors\0"
+                                 "Walls, floors and her body\0"
+                                 "Her body only\0"))
                     config_set_hand_collision(mode == 1 || mode == 2,
                                               mode == 2 || mode == 3);
-                help("Lara's hands stop at walls (On), at her own body "
-                     "(Body only), or both.");
+                help("What Lara's hands stop at instead of going through.");
             }
-            if (ImGui::Button("Hand calibration"))
-            {
-                vr_hand_calibration_request_from_menu();
-                set_open(false);
-            }
-            help("Closes this window; back in gameplay Lara holds her hands "
-                 "out. Put your controllers where her hands are and press "
-                 "both grips.");
-            ImGui::SameLine();
-            if (ImGui::Button("Holster setup"))
-            {
-                tune_gear_tuning_request_from_menu();
-                set_open(false);
-            }
-            help("Closes this window; back in first person, place each "
-                 "holster and gear slot with your hands.");
         }
 
         void weapons_section(Config& c)
@@ -2097,6 +2167,28 @@ namespace trlvr
                    L"controller_aim",
                    "First person: weapons aim along the controller. Off: "
                    "along the centre of the headset's view.");
+            static const bool gyro_at_start = c.gyro_aim;
+            toggle("Gyro aiming (PlayStation pad)", &c.gyro_aim, L"controls",
+                   L"gyro_aim",
+                   "The guns aim where a DualShock 4 or DualSense points, "
+                   "apart from where you look. Connect the pad before you "
+                   "start the game. The touchpad click brings the aim back "
+                   "to the middle of the view. While you play on the pad, "
+                   "Hands on controllers and Gesture controls are off; they "
+                   "return when you use the VR controllers.");
+            if (c.gyro_aim && !gyro_at_start)
+                ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
+                                   "Restart the game for this to apply.");
+            if (c.gyro_aim)
+            {
+                slider("Gyro speed", &c.gyro_sensitivity, 0.2f, 5.0f, "%.1f",
+                       L"controls", L"gyro_sensitivity",
+                       "1 = the aim turns exactly as far as the pad.");
+                slider("Gyro range", &c.gyro_limit_degrees, 10.0f, 80.0f,
+                       "%.0f degrees", L"controls", L"gyro_limit_degrees",
+                       "How far the aim can leave the middle of your view; "
+                       "beyond it, turning your head takes the aim along.");
+            }
             toggle("3D crosshair", &c.vr_crosshair, L"controls",
                    L"vr_crosshair",
                    "A crosshair at the point the shot will hit, instead of "
@@ -2124,6 +2216,16 @@ namespace trlvr
                 slider("Turn speed", &c.smooth_turn_speed, 30.0f, 360.0f,
                        "%.0f deg/s", L"controls", L"smooth_turn_speed",
                        "At full stick.");
+            toggle("Face crates while moving them", &c.push_faces_object,
+                   L"controls", L"push_faces_object",
+                   "First person: while Lara holds a crate or cage you face "
+                   "it, and the turn stick moves it sideways instead of "
+                   "turning you. You can still look around. Off: the stick "
+                   "turns you as usual.");
+            toggle("Face ledges when she grabs them", &c.face_ledges,
+                   L"controls", L"face_ledges",
+                   "First person with Gesture controls off: you turn to the "
+                   "ledge Lara catches, and with her round its corners.");
             int vignette = c.comfort_vignette;
             if (ImGui::Combo("Comfort vignette", &vignette,
                              "Off\0Jumps and rolls\0All movement\0"))
@@ -2145,7 +2247,8 @@ namespace trlvr
         // vr_input.cpp.
         enum BindInput
         {
-            BindLeftStick, BindLeftClick, BindMenu, BindX, BindY,
+            BindLeftStick, BindLeftClick, BindMenu, BindMenuRight,
+            BindX, BindY,
             BindLeftTrigger, BindLeftGrip,
             BindRightStick, BindRightClick, BindA, BindB,
             BindRightTrigger, BindRightGrip,
@@ -2195,6 +2298,10 @@ namespace trlvr
             else
                 snprintf(t, sizeof(t), "Pause.");
             set_binding(out[BindMenu], "Menu (left)", "Pause", t);
+            const bool two = vr_input_two_menu_buttons();
+            set_binding(out[BindMenuRight], "Menu (right)",
+                        two ? "Items. Hold: recentre" : "",
+                        two ? "Items screen. Hold: recentre." : "");
 
             if (alt && !ifp)
                 set_binding(out[BindX], "X", "Recentre. 2x: PDA",
@@ -2440,7 +2547,9 @@ namespace trlvr
                     { low_button, b[hand == 0 ? BindX : BindA].brief },
                     { stick, b[hand == 0 ? BindLeftStick : BindRightStick].brief },
                     { stick, b[hand == 0 ? BindLeftClick : BindRightClick].brief },
-                    { small_button, hand == 0 ? b[BindMenu].brief : "System" },
+                    { small_button, hand == 0 ? b[BindMenu].brief
+                        : b[BindMenuRight].brief[0] ? b[BindMenuRight].brief
+                                                    : "System" },
                     { ImVec2((g0.x + g1.x) * 0.5f, (g0.y + g1.y) * 0.5f),
                       b[hand == 0 ? BindLeftGrip : BindRightGrip].brief },
                 };
@@ -2503,7 +2612,8 @@ namespace trlvr
             ImGui::TextWrapped("Meta Quest 3 (Touch Plus). Other controllers "
                                "differ: without a menu button, pause is a "
                                "long left stick press and both sticks held "
-                               "open this menu.");
+                               "open this menu (those work on the Reverb G2 "
+                               "too, if its driver keeps the menu buttons).");
             ImGui::PopStyleColor();
             draw_controllers(b);
             if (ImGui::BeginTable("##bindings", 2,
@@ -2677,6 +2787,9 @@ namespace trlvr
             help("Which VR system the game starts on. OpenXR only never "
                  "starts SteamVR behind your back: if OpenXR fails, the log "
                  "says why. Takes effect after restarting the game.");
+            help("Reverb G2 with the Oasis driver: the controllers' menu "
+                 "buttons only work with OpenVR. SteamVR's OpenXR does not "
+                 "pass them on.");
             if (c.vr_runtime != started_with)
                 ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.3f, 1.0f),
                                    "Restart the game to apply this.");
@@ -2871,7 +2984,7 @@ namespace trlvr
                                    "selects, B goes back, right stick scrolls. "
                                    "On a slider: A, then left/right (hold LB / "
                                    "RB for slower / faster), then A. The menu "
-                                   "button closes this (Reverb G2, WMR, Index: "
+                                   "button closes this (WMR, Index: "
                                    "hold both sticks in).");
             if (ImGui::Button("Recentre"))
                 vr_reset_view();
@@ -2880,6 +2993,31 @@ namespace trlvr
             help("Recentre the view on where you are looking now (the same "
                  "as a double click of the left stick). This window is put "
                  "in front of you again too.");
+            // Both start once back in gameplay (an open pause menu is backed
+            // out of), so this window closes. Same place as in Legend.
+            if (vr)
+            {
+                ImGui::SameLine();
+                if (ImGui::Button("Holster setup"))
+                {
+                    tune_gear_tuning_request_from_menu();
+                    set_open(false);
+                }
+                help("Place the holsters, belt items and pouches where they "
+                     "suit your body: hold each where you want it and "
+                     "pull the trigger. Starts in gameplay; this window "
+                     "closes.");
+                ImGui::SameLine();
+                if (ImGui::Button("Hand calibration"))
+                {
+                    vr_hand_calibration_request_from_menu();
+                    set_open(false);
+                }
+                help("Line Lara's hands and aim up with your controllers: "
+                     "move each controller into her hand and squeeze the "
+                     "grip, then aim the pistol at the target and pull the "
+                     "trigger. Starts in gameplay; this window closes.");
+            }
             ImGui::Spacing();
             if (!ImGui::BeginTabBar("##tabs",
                                     ImGuiTabBarFlags_FittingPolicyResizeDown))
@@ -2963,6 +3101,24 @@ namespace trlvr
                        "Shows every setting in every tab: tuning, physics, "
                        "experiments and test tools. Off: only the everyday "
                        "ones; the hidden settings keep their values.");
+                if (vr)
+                {
+                    ImGui::SeparatorText("Photo");
+                    if (ImGui::Button("Take a photo"))
+                    {
+                        vr_submit_take_photo();
+                        set_open(false);
+                    }
+                    help("Saves a wide flat picture (PNG, up to 3840x2160) "
+                         "in the photos folder next to the game, to show "
+                         "outside VR. This window closes and a three second "
+                         "countdown starts: look at the middle of what you "
+                         "want in the picture.");
+                    slider("Photo width", &c.photo_fov, 60.0f, 116.0f,
+                           "%.0f deg", L"vr", L"photo_fov",
+                           "How much fits in: wider shows more, but "
+                           "stretches things at the edges.");
+                }
                 ImGui::SeparatorText("Picture");
                 slider("Brightness", &c.picture_brightness, -0.5f, 0.5f,
                        "%+.2f", L"vr", L"picture_brightness",
@@ -2976,6 +3132,20 @@ namespace trlvr
                        "Contrast-adaptive sharpening (AMD CAS) on the headset "
                        "image: soft areas are sharpened more than edges, so it "
                        "adds little halo or shimmer. 0 = off.");
+                slider("Ambient occlusion", &c.ambient_occlusion, 0.0f, 1.0f,
+                       "%.2f", L"vr", L"ambient_occlusion",
+                       "Soft shading in corners, cracks and where things "
+                       "touch the ground. Costs graphics card time. 0 = off.");
+                if (c.ambient_occlusion > 0.0f)
+                {
+                    slider("Occlusion reach", &c.ambient_occlusion_radius,
+                           0.1f, 1.5f, "%.2f m", L"vr",
+                           L"ambient_occlusion_radius",
+                           "How far from a corner the shading spreads.");
+                    toggle("Show the shading only", &c.ambient_occlusion_show,
+                          L"vr", L"ambient_occlusion_show",
+                          "Test view: the shading alone, on white.");
+                }
                 slider("Saturation", &c.picture_saturation, 0.0f, 2.0f,
                        "%.2f", L"vr", L"picture_saturation",
                        "Colour strength of the headset image. 1 = as the "

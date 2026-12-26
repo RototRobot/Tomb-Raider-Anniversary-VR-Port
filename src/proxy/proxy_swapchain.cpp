@@ -11,6 +11,7 @@
 #include "../vr/input_labels.h"
 #include "../vr/camera_head.h"
 #include "../vr/menu_watermark.h"
+#include "../vr/ui_space.h"
 #include "../vr/tr7_menu_hook.h"
 
 #include "../common/config.h"
@@ -86,7 +87,10 @@ namespace trlvr
         }
 
         else
+        {
+            ui_space_frame();
             gpu_profile_frame_end();
+        }
 
         // After the frame has gone to the headset, so the settings overlay
         // is on the desktop window only.

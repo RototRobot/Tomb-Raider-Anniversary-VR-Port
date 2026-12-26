@@ -50,6 +50,7 @@
 #include "tune.h"
 #include "vr_gesture.h"
 #include "finger_input.h"
+#include "gyro_pad.h"
 #include "godmode/board_leash.h"
 #include "vr_session.h"
 #include "vr_submit.h"
@@ -58,6 +59,7 @@
 #include "../common/log.h"
 
 #include "xr_runtime.h"
+#include "vr_backend.h"
 
 #include <cmath>
 #include <cstdint>
@@ -144,6 +146,10 @@ namespace trlvr
         bool g_snap_turn_armed = true;
         // Physical crouch holding the crouch key, and when it last ended.
         bool g_physical_crouch = false;
+        // Hand calibration or holster setup ran: how low the headset was
+        // when it ended is not a crouch (user 2026-12-26).
+        bool g_crouch_after_setup = false;
+        float g_crouch_base = 0.0f;
         ULONGLONG g_physical_stand_at = 0;
         // Physical triggers (left, right), as last sampled in gameplay.
         bool g_trigger_held[2] = { false, false };
@@ -835,6 +841,60 @@ namespace trlvr
         using PFN_PlayerCombat = void(__cdecl*)();
         using PFN_CombatAllowed = bool(__cdecl*)();
         const uintptr_t kPlayerInvEnterIndicatorMode = 0x005AC650;
+        // The game's targeting mode (PlayerData+0x3E8), chosen every frame
+        // at 0x005AC9FF: 3 when the top bit of the flags at 0x00663368 is
+        // set, else the CombatMode setting. In 0, the default, the guns go
+        // away as soon as the lock-on key is let go; in 3 they stay out for
+        // 150 ticks (5 s) after the last use. Legend has the same two the
+        // other way round, so its default is the timed one.
+        const uintptr_t kTargetingFlags = 0x00663368;
+        const uintptr_t kTargetingSetting = 0x006652F0; // float, 0 .. 3
+        const uintptr_t kTargetingSelect = 0x005AC9FF;
+        const unsigned char kTargetingSelectSignature[14] =
+            { 0xA1, 0x68, 0x33, 0x66, 0x00, 0x85, 0xC0, 0x79, 0x07, 0xB8,
+              0x03, 0x00, 0x00, 0x00 };
+
+        // First person without gestures: a tap of the grip draws the guns
+        // and they go away by themselves, as in Legend (user 2026-12-26).
+        // Third person keeps the hold: the gaze target pick only runs in
+        // that mode. Any other mode chosen in the game is left alone.
+        void timed_weapon_draw_update(bool wanted)
+        {
+            static bool applied = false;
+            static bool refused = false;
+            if (refused || (!wanted && !applied))
+                return;
+            __try
+            {
+                if (memcmp(reinterpret_cast<const void*>(kTargetingSelect),
+                           kTargetingSelectSignature,
+                           sizeof(kTargetingSelectSignature)) != 0)
+                {
+                    refused = true;
+                    log("controls: targeting mode code not as expected; the "
+                        "guns stay out only while the grip is held");
+                    return;
+                }
+                if (*reinterpret_cast<const float*>(kTargetingSetting) != 0.0f)
+                    wanted = false;
+                unsigned& flags =
+                    *reinterpret_cast<unsigned*>(kTargetingFlags);
+                const unsigned next = wanted ? flags | 0x80000000u
+                                             : flags & 0x7FFFFFFFu;
+                if (next != flags)
+                    flags = next;
+                if (applied != wanted)
+                    log("controls: drawn guns %s", wanted
+                        ? "stay out for 5 s after use (first person, "
+                          "gestures off)"
+                        : "follow the game's own targeting mode");
+                applied = wanted;
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+                refused = true;
+            }
+        }
         const uintptr_t kPlayerInvEndCombatMode = 0x005AC910;
         const uintptr_t kPlayerCombatAllowed = 0x005A4A80;
 
@@ -1008,10 +1068,26 @@ namespace trlvr
         // (metres, HMD-yaw body frame as vr_controller_body_position).
         // Lower edge raised from -0.35 m (user 2026-10-12: reaching for the
         // medipack or the chest light drew the long gun).
+        // Again from -0.20 m (user 2026-12-26: it reached down into the
+        // chest); the logged long gun draws go down to about -0.15 m.
         bool in_shoulder_zone(float right, float up, float forward)
         {
-            return forward <= 0.0f && up >= -0.20f && up <= 0.25f &&
+            return forward <= 0.0f && up >= -0.155f && up <= 0.25f &&
                    fabsf(right) <= 0.45f;
+        }
+
+        // A pistol holster the player moved up to the chest is under this
+        // hand (its inner part; the zone itself is large). It wins over the
+        // shoulder. Legend's chest light does too; there is none here.
+        bool chest_gear_claims(bool left, float right, float up,
+                               float forward, const VrHolsterZone& zone)
+        {
+            VrHolsterZone inner = zone;
+            inner.radius_x *= 0.7f;
+            inner.radius_y *= 0.7f;
+            inner.radius_z *= 0.7f;
+            return vr_gesture_in_holster_zone(left, right, up, forward,
+                                              &inner);
         }
 
         void reset_holster_gesture()
@@ -1189,7 +1265,9 @@ namespace trlvr
                     // object at a time); its grip stays down, so no new
                     // press can happen until it is put back or used.
                     if (holding && grip_pressed && !pouch &&
-                        ((!pouch && in_shoulder_zone(right, up, forward)) ||
+                        ((!pouch && in_shoulder_zone(right, up, forward) &&
+                          !chest_gear_claims(left, right, up, forward,
+                                             zone)) ||
                          vr_gesture_in_holster_zone(left, right, up, forward,
                                                     &zone)))
                     {
@@ -1465,7 +1543,8 @@ namespace trlvr
                 // Shoulder: the long gun. Draw it (selecting it first), swap
                 // to it from the pistols, or put it away if already out.
                 if (grip_pressed && !toggled_this_frame &&
-                    in_shoulder_zone(right, up, forward))
+                    in_shoulder_zone(right, up, forward) &&
+                    !chest_gear_claims(left, right, up, forward, zone))
                 {
                     g_holster_grip_consumed[hand] = true;
                     toggled_this_frame = true;
@@ -1752,13 +1831,187 @@ namespace trlvr
             }
         }
 
+        // The game's Input slot for each key the mod uses for an action
+        // (retail defaults, SetDefaultMapping 0x004E1DF0: 0 E Action,
+        // 1 Q Grapple (8 is Q too), 2 Left Shift Crouch/Roll, 3 Space Jump,
+        // 4 G + mouse 2, 5 H + mouse 1 Fire, 6 J, 7 Left Ctrl, 9 Z, 11 Tab,
+        // 12 B and 13 V medipacks, 14 / 15 numpad - / + weapons, 16-19
+        // D A S W (arrows as second keys), 20 R Sneak, 21 Left Alt Walk).
+        // -1: not one of the game's actions (menus, F keys), sent as that
+        // key on the current layout.
+        int game_slot_for_vk(WORD vk)
+        {
+            switch (vk)
+            {
+            case 'E': return 0;
+            case 'Q': return 1;
+            case VK_LSHIFT: return 2;
+            case VK_SPACE: return 3;
+            case 'G': return 4;
+            case 'H': return 5;
+            case 'J': return 6;
+            case VK_LCONTROL: return 7;
+            case 'Z': return 9;
+            case VK_TAB: return 11;
+            case 'B': return 12;
+            case 'V': return 13;
+            case VK_SUBTRACT: return 14;
+            case VK_ADD: return 15;
+            case 'D': return 16;
+            case 'A': return 17;
+            case 'S': return 18;
+            case 'W': return 19;
+            case 'R': return 20;
+            case VK_LMENU: return 21;
+            default: return -1;
+            }
+        }
+
+        const unsigned short kRetailSlotCode[22] = {
+            0x92, 0x90, 0xAA, 0xB9, 0xA2, 0xA3, 0xA4, 0x9D, 0x90, 0xAC,
+            0x81, 0x8F, 0xB0, 0xAF, 0xCA, 0xCE, 0xA0, 0x9E, 0x9F, 0x91,
+            0x93, 0xB8 };
+
+        bool keyboard_code(unsigned code)
+        {
+            return code >= 0x81 && code <= 0x17F;
+        }
+
+        // The slot's first keyboard key from the game's live table:
+        // InputRemapDevice [[0x008551A0]+8], its entries at [+0x84] +
+        // slot*16, the first word the main binding (as GetButtonName reads
+        // it; 0x80 + the DirectInput scan code, 0x60/0x61 the mouse).
+        unsigned live_slot_code(int slot)
+        {
+            __try
+            {
+                const unsigned char* holder =
+                    *reinterpret_cast<unsigned char* const*>(0x008551A0);
+                if (!holder)
+                    return 0;
+                const unsigned char* device =
+                    *reinterpret_cast<unsigned char* const*>(holder + 8);
+                if (!device)
+                    return 0;
+                const unsigned char* table =
+                    *reinterpret_cast<unsigned char* const*>(device + 0x84);
+                if (!table)
+                    return 0;
+                return *reinterpret_cast<const unsigned short*>(
+                    table + slot * 16);
+            }
+            __except(EXCEPTION_EXECUTE_HANDLER)
+            {
+                return 0;
+            }
+        }
+
+        // The slot's keyboard key from the saved bindings (HKCU ...\Tomb
+        // Raider: Anniversary\Input\<slot>, "code[,code]"), for when the live
+        // main binding is a mouse button. Read once.
+        unsigned saved_slot_code(int slot)
+        {
+            static unsigned codes[22]{};
+            static bool read = false;
+            if (!read)
+            {
+                read = true;
+                HKEY key = nullptr;
+                if (RegOpenKeyExW(HKEY_CURRENT_USER,
+                        L"Software\\Crystal Dynamics\\Tomb Raider: Anniversary\\Input",
+                        0, KEY_READ, &key) == ERROR_SUCCESS)
+                {
+                    for (int i = 0; i < 22; ++i)
+                    {
+                        wchar_t name[8]{}, text[64]{};
+                        swprintf_s(name, L"%d", i);
+                        DWORD type = 0, bytes = sizeof(text) - sizeof(wchar_t);
+                        if (RegQueryValueExW(key, name, nullptr, &type,
+                                reinterpret_cast<BYTE*>(text), &bytes) !=
+                                ERROR_SUCCESS || type != REG_SZ)
+                            continue;
+                        for (const wchar_t* p = text; *p;)
+                        {
+                            const unsigned c = (unsigned)wcstoul(p, nullptr, 10);
+                            if (keyboard_code(c))
+                            {
+                                codes[i] = c;
+                                break;
+                            }
+                            p = wcschr(p, L',');
+                            if (!p)
+                                break;
+                            ++p;
+                        }
+                    }
+                    RegCloseKey(key);
+                }
+            }
+            return slot >= 0 && slot < 22 ? codes[slot] : 0;
+        }
+
+        // The scan code (and extended flag) the game has bound to the
+        // action this key stands for. False: not an action key.
+        bool game_binding_scan(WORD vk, WORD* scan, bool* ext)
+        {
+            const int slot = game_slot_for_vk(vk);
+            if (slot < 0)
+                return false;
+            unsigned code = live_slot_code(slot);
+            const char* from = "the game";
+            if (!keyboard_code(code))
+            {
+                code = saved_slot_code(slot);
+                from = "the saved bindings";
+            }
+            if (!keyboard_code(code))
+            {
+                code = kRetailSlotCode[slot];
+                from = "the retail defaults";
+            }
+            const unsigned dik = code - 0x80;
+            *scan = (WORD)(dik & 0x7F);
+            *ext = (dik & 0x80) != 0;
+            // Each slot's key logged when first used or changed.
+            static unsigned logged[22]{};
+            if (logged[slot] != code)
+            {
+                logged[slot] = code;
+                log("controls: game action %d is key 0x%02X%s (from %s)",
+                    slot, *scan, *ext ? " extended" : "", from);
+            }
+            return true;
+        }
+
+        // The scan code each held key went down with, so it comes up with
+        // the same one even if the binding changed meanwhile.
+        WORD g_sent_scan[256]{};
+        bool g_sent_ext[256]{};
+
         void send_key(WORD vk, bool down)
         {
+            WORD scan = 0;
+            bool ext = false;
+            if (!down && vk < 256 && g_sent_scan[vk])
+            {
+                scan = g_sent_scan[vk];
+                ext = g_sent_ext[vk];
+            }
+            else if (!game_binding_scan(vk, &scan, &ext))
+            {
+                scan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+                ext = extended(vk);
+            }
+            if (vk < 256)
+            {
+                g_sent_scan[vk] = down ? scan : 0;
+                g_sent_ext[vk] = down && ext;
+            }
             INPUT in{};
             in.type = INPUT_KEYBOARD;
-            in.ki.wScan = (WORD)MapVirtualKeyW(vk, MAPVK_VK_TO_VSC);
+            in.ki.wScan = scan;
             in.ki.dwFlags = KEYEVENTF_SCANCODE
-                          | (extended(vk) ? KEYEVENTF_EXTENDEDKEY : 0)
+                          | (ext ? KEYEVENTF_EXTENDEDKEY : 0)
                           | (down ? 0 : KEYEVENTF_KEYUP);
             SendInput(1, &in, sizeof(in));
         }
@@ -2058,6 +2311,181 @@ namespace trlvr
             return *(volatile const int*)0x006682BC;
         }
 
+        // Pointing at the game's menus (user 2026-12-24). The game has a
+        // menu cursor and a list of clickable areas that UIMouse::ProcessHit
+        // (0x004FB190) tests it against each frame; it is driven through
+        // the same functions its window procedure calls for a real mouse.
+        const uintptr_t kPcMouseSetPosition = 0x004061C0;   // (x, y) 0..1
+        const uintptr_t kPcMouseX = 0x00663014, kPcMouseY = 0x00663018;
+        const uintptr_t kPcMouseHideCursor = 0x004062B0;
+        const uintptr_t kPcMouseButtonDown = 0x00406400;    // (button)
+        const uintptr_t kPcMouseButtonUp = 0x00406410;
+        const uintptr_t kUiMouseRegionCount = 0x0086B954;
+        int g_menu_pointer_hand = -1;       // 0 left, 1 right, -1 not chosen
+        bool g_menu_pointer_down = false;
+        bool g_menu_trigger_was[2] = { true, true };
+        bool g_menu_pointer_paused = false; // the stick took over
+        float g_menu_pointer_rest[3]{};     // where the ray rested meanwhile
+        float g_menu_pointer_fade = 1.0f;
+        ULONGLONG g_menu_pointer_at = 0;
+        float g_menu_pointer_last[2] = { -1.0f, -1.0f };
+
+        bool pc_mouse_available()
+        {
+            static int state = -1;
+            if (state < 0)
+            {
+                static const unsigned char set_position[7] =
+                    { 0x51, 0xD9, 0x05, 0x14, 0x30, 0x66, 0x00 };
+                static const unsigned char button[7] =
+                    { 0x8B, 0x44, 0x24, 0x04, 0xC7, 0x04, 0x85 };
+                __try
+                {
+                    state = memcmp((const void*)kPcMouseSetPosition,
+                                   set_position, sizeof(set_position)) == 0 &&
+                            memcmp((const void*)kPcMouseButtonDown, button,
+                                   sizeof(button)) == 0 &&
+                            memcmp((const void*)kPcMouseButtonUp, button,
+                                   sizeof(button)) == 0;
+                }
+                __except(EXCEPTION_EXECUTE_HANDLER)
+                {
+                    state = 0;
+                }
+                log("menu: pointing at menus %s", state
+                    ? "drives the game's own cursor"
+                    : "is off -- the game's mouse code is not as expected");
+            }
+            return state == 1;
+        }
+
+        void menu_pointer_release()
+        {
+            if (!g_menu_pointer_down)
+                return;
+            g_menu_pointer_down = false;
+            reinterpret_cast<void(__cdecl*)(int)>(kPcMouseButtonUp)(0);
+        }
+
+        // Once a frame in a menu. other_input: the stick or a button is
+        // being used, which hides the cursor until the ray moves again.
+        // True while the ray owns the triggers.
+        bool menu_pointer_update(bool other_input)
+        {
+            const bool trigger[2] = {
+                xr_input_trigger(0) > (g_menu_trigger_was[0] ? 0.4f : 0.6f),
+                xr_input_trigger(1) > (g_menu_trigger_was[1] ? 0.4f : 0.6f) };
+            const bool pressed[2] = { trigger[0] && !g_menu_trigger_was[0],
+                                      trigger[1] && !g_menu_trigger_was[1] };
+            g_menu_trigger_was[0] = trigger[0];
+            g_menu_trigger_was[1] = trigger[1];
+            if (vr_submit_imgui_pointing() || !pc_mouse_available())
+            {
+                menu_pointer_release();
+                return false;
+            }
+            const ULONGLONG now = GetTickCount64();
+            const float dt = g_menu_pointer_at && now - g_menu_pointer_at < 100
+                ? (float)(now - g_menu_pointer_at) * 0.001f : 0.0f;
+            g_menu_pointer_at = now;
+            int hand = vr_input_menu_pointer_left() ? 0 : 1;
+            MenuPointer ray{};
+            // Pulling the other hand's trigger while it points at the menu
+            // makes it the pointer; that pull clicks too.
+            if (!g_menu_pointer_paused && !g_menu_pointer_down &&
+                pressed[1 - hand] && vr_menu_pointer(hand == 1, &ray) &&
+                ray.hit)
+            {
+                hand = 1 - hand;
+                g_menu_pointer_hand = hand;
+            }
+            const bool tracked = vr_menu_pointer(hand == 0, &ray);
+            // The stick or A takes over (user 2026-12-24: the laser should
+            // fade out then). The ray comes back on a deliberate turn of
+            // the hand, 4 degrees within about a second; slow drift while
+            // holding the controller moves the rest direction along.
+            if (tracked)
+            {
+                float d[3], length = 0.0f;
+                for (int k = 0; k < 3; ++k)
+                {
+                    d[k] = ray.to[k] - ray.from[k];
+                    length += d[k] * d[k];
+                }
+                length = sqrtf(length);
+                float turned = 0.0f;
+                for (int k = 0; k < 3; ++k)
+                {
+                    d[k] = length > 1e-6f ? d[k] / length : 0.0f;
+                    turned += (d[k] - g_menu_pointer_rest[k]) *
+                              (d[k] - g_menu_pointer_rest[k]);
+                }
+                if (other_input)
+                {
+                    if (!g_menu_pointer_paused)
+                        reinterpret_cast<void(__cdecl*)()>(
+                            kPcMouseHideCursor)();
+                    g_menu_pointer_paused = true;
+                    memcpy(g_menu_pointer_rest, d, sizeof(d));
+                }
+                else if (g_menu_pointer_paused)
+                {
+                    if (turned > 0.07f * 0.07f)
+                    {
+                        g_menu_pointer_paused = false;
+                        g_menu_pointer_last[0] = -1.0f;
+                    }
+                    else
+                        for (int k = 0; k < 3; ++k)
+                            g_menu_pointer_rest[k] +=
+                                (d[k] - g_menu_pointer_rest[k]) *
+                                fminf(1.0f, dt);
+                }
+            }
+            g_menu_pointer_fade = g_menu_pointer_paused
+                ? fmaxf(0.0f, g_menu_pointer_fade - dt / 0.35f)
+                : fminf(1.0f, g_menu_pointer_fade + dt / 0.12f);
+            const bool have = tracked && ray.hit && !g_menu_pointer_paused;
+            if (!trigger[hand] || !have)
+                menu_pointer_release();
+            if (!have)
+                return false;
+            // Against where the cursor is, not only where it was put: a
+            // stray move of the desktop mouse must not leave it off the ray.
+            const float limit = 0.98f;
+            const float at[2] = { *reinterpret_cast<const float*>(kPcMouseX),
+                                  *reinterpret_cast<const float*>(kPcMouseY) };
+            const bool off =
+                fabsf(at[0] - fminf(limit, g_menu_pointer_last[0])) > 0.0005f ||
+                fabsf(at[1] - fminf(limit, g_menu_pointer_last[1])) > 0.0005f;
+            const float du = ray.u - g_menu_pointer_last[0];
+            const float dv = ray.v - g_menu_pointer_last[1];
+            if (off || du * du + dv * dv > 0.0005f * 0.0005f)
+            {
+                g_menu_pointer_last[0] = ray.u;
+                g_menu_pointer_last[1] = ray.v;
+                reinterpret_cast<void(__cdecl*)(float, float)>(
+                    kPcMouseSetPosition)(ray.u, ray.v);
+            }
+            // Not while a slider is dragged past its end onto a row.
+            if (!g_menu_pointer_down)
+                ui_menu_widen_rows(ray.u, ray.v);
+            const int regions =
+                *reinterpret_cast<volatile const int*>(kUiMouseRegionCount);
+            if (pressed[hand] && regions > 0)
+            {
+                g_menu_pointer_down = true;
+                reinterpret_cast<void(__cdecl*)(int)>(kPcMouseButtonDown)(0);
+                static unsigned reports = 0;
+                if (reports++ < 40)
+                    log("menu: %s trigger clicked at %.3f, %.3f (screen %d, "
+                        "%d clickable areas)", hand == 0 ? "left" : "right",
+                        ray.u, ray.v, (int)g_last_screen, regions);
+            }
+            // A screen with nothing to click keeps the trigger as Enter.
+            return regions > 0;
+        }
+
         // GetTopScreenID: movsx eax, word ptr [[0x01116158 + index*4]]. The
         // engine makes exactly this read whenever the index is non-negative,
         // so the pointer is valid when it does.
@@ -2104,15 +2532,18 @@ namespace trlvr
         PFN_XInputGetState g_xi_get = nullptr;
         PFN_XInputSetState g_xi_set = nullptr;
         bool g_xi_tried = false;
-        bool g_pad_have = false;
+        bool g_xi_have = false;
         DWORD g_pad_slot = 0;
+        XINPUT_STATE g_xi_state{};
+        // The pad in use: that one, or the PlayStation pad (gyro_pad).
+        bool g_pad_have = false, g_pad_is_ps = false;
         XINPUT_STATE g_pad_state{};
         ULONGLONG g_pad_retry_at = 0;
         // When each input was last used, for the rumble.
         ULONGLONG g_pad_used_at = 0;
         ULONGLONG g_vr_used_at = 0;
 
-        void gamepad_poll()
+        void xinput_poll()
         {
             if (!g_xi_tried)
             {
@@ -2134,21 +2565,21 @@ namespace trlvr
             if (!g_xi_get)
                 return;
             const ULONGLONG now = GetTickCount64();
-            if (g_pad_have &&
-                g_xi_get(g_pad_slot, &g_pad_state) != ERROR_SUCCESS)
+            if (g_xi_have &&
+                g_xi_get(g_pad_slot, &g_xi_state) != ERROR_SUCCESS)
             {
-                g_pad_have = false;
+                g_xi_have = false;
                 log("controls: gamepad %lu disconnected", g_pad_slot);
             }
             // Polling absent pads is slow: with none found, look again
             // only every 2 s.
-            if (!g_pad_have && now >= g_pad_retry_at)
+            if (!g_xi_have && now >= g_pad_retry_at)
             {
                 g_pad_retry_at = now + 2000;
-                for (DWORD pad = 0; pad < 4 && !g_pad_have; ++pad)
-                    if (g_xi_get(pad, &g_pad_state) == ERROR_SUCCESS)
+                for (DWORD pad = 0; pad < 4 && !g_xi_have; ++pad)
+                    if (g_xi_get(pad, &g_xi_state) == ERROR_SUCCESS)
                     {
-                        g_pad_have = true;
+                        g_xi_have = true;
                         g_pad_slot = pad;
                         log("controls: gamepad %lu found -- right stick turns "
                             "the first-person and board views, left stick "
@@ -2156,14 +2587,79 @@ namespace trlvr
                             "settings panel", pad);
                     }
             }
-            if (!g_pad_have)
-                return;
-            const XINPUT_GAMEPAD& g = g_pad_state.Gamepad;
+        }
+
+        bool gamepad_in_use(const XINPUT_GAMEPAD& g)
+        {
             const int dz = 8000;
-            if (g.wButtons || g.bLeftTrigger > 40 || g.bRightTrigger > 40 ||
-                abs(g.sThumbLX) > dz || abs(g.sThumbLY) > dz ||
-                abs(g.sThumbRX) > dz || abs(g.sThumbRY) > dz)
+            return g.wButtons || g.bLeftTrigger > 40 || g.bRightTrigger > 40 ||
+                   abs(g.sThumbLX) > dz || abs(g.sThumbLY) > dz ||
+                   abs(g.sThumbRX) > dz || abs(g.sThumbRY) > dz;
+        }
+
+        // The XInput pad, or the PlayStation pad read for its gyro: whichever
+        // was used last.
+        void gamepad_poll()
+        {
+            xinput_poll();
+            const ULONGLONG now = GetTickCount64();
+            PadReport ps;
+            const bool have_ps = gyro_pad_state(&ps);
+            XINPUT_GAMEPAD pad{};
+            if (have_ps)
+                pad = { ps.buttons, ps.lt, ps.rt, ps.lx, ps.ly, ps.rx, ps.ry };
+            // The touchpad click counts as using it.
+            if (have_ps && (gamepad_in_use(pad) || ps.touch_click))
+            {
+                g_pad_is_ps = true;
                 g_pad_used_at = now;
+            }
+            else if (g_xi_have && gamepad_in_use(g_xi_state.Gamepad))
+            {
+                g_pad_is_ps = false;
+                g_pad_used_at = now;
+            }
+            if (!have_ps)
+                g_pad_is_ps = false;
+            else if (!g_xi_have)
+                g_pad_is_ps = true;
+            g_pad_have = have_ps || g_xi_have;
+            g_pad_state = XINPUT_STATE{};
+            if (g_pad_is_ps)
+                g_pad_state.Gamepad = pad;
+            else if (g_xi_have)
+                g_pad_state = g_xi_state;
+        }
+
+        // Playing on the gyro pad, Lara's hands and guns are the game's own
+        // animation, not resting VR controllers, and the guns are drawn with
+        // the pad's button: both hand settings are off until the VR
+        // controllers are used again. Only for now -- nothing is saved.
+        void gyro_pad_takes_over()
+        {
+            static bool taken = false, hands = false, gestures = false;
+            const bool pad = vr_input_gyro_pad_in_use();
+            Config& c = config_edit();
+            if (pad)
+            {
+                if (!taken || c.hands_on_controllers || c.gesture_controls)
+                {
+                    if (!taken)
+                        log("gyro: playing on the pad -- hands on controllers "
+                            "and gesture controls off meanwhile");
+                    // Switched on in the settings meanwhile: for later.
+                    hands = (taken && hands) || c.hands_on_controllers;
+                    gestures = (taken && gestures) || c.gesture_controls;
+                    c.hands_on_controllers = c.gesture_controls = false;
+                }
+            }
+            else if (taken)
+            {
+                c.hands_on_controllers = hands;
+                c.gesture_controls = gestures;
+                log("gyro: back to the VR controllers");
+            }
+            taken = pad;
         }
 
         // A pad stick axis, past XInput's usual dead zone (8689 / 32767),
@@ -2292,6 +2788,7 @@ namespace trlvr
         // left-stick slide, with X + menu for the PDA -- gear is the left
         // stick's radial menu again).
         ComplexButton g_complex_x;
+        ComplexButton g_complex_menu;   // the Reverb G2's right menu button
         bool underworld_scheme() { return config().control_scheme == 2; }
 
         void pulse(int logical, ULONGLONG now)
@@ -2395,6 +2892,7 @@ namespace trlvr
                 g_complex_stick[0] = g_complex_stick[1] = ComplexButton{};
                 g_complex_face = ComplexButton{};
                 g_complex_x = ComplexButton{};
+                g_complex_menu = ComplexButton{};
                 g_trigger_down[0] = g_trigger_down[1] = false;
                 g_squeeze_down[0] = g_squeeze_down[1] = false;
                 g_menu_hold = MenuHold{};
@@ -2426,10 +2924,11 @@ namespace trlvr
             // is the menu button where the controller has one (Touch,
             // Reverb G2); where it has none it stays the long press, unless
             // the stick was pushed for the radial menu meanwhile.
-            // Not the Reverb G2: SteamVR keeps the WMR menu button for its
-            // dashboard and never passes it on (1.1.0 test, 2026-10-27: no
-            // "menu tapped" in the log, no way to pause) -- pause stays the
-            // left stick's long press there, as in 1.0.0.
+            // Reverb G2: with Microsoft's driver SteamVR keeps the menu
+            // button for its dashboard and never passes it on (1.1.0 test,
+            // 2026-10-27), so the sticks keep pause and the settings panel
+            // there. The Oasis driver does pass both on (2026-12-26), but
+            // only under OpenVR (vr_input_two_menu_buttons).
             const bool left_menu = left == XrControllerTouch;
             bool left_stick = xr_input_button(0, XrButtonStick);
             {
@@ -2484,7 +2983,7 @@ namespace trlvr
             // Not while both sticks are in (the overlay gesture).
             held[kLogicalStickHeld] = left_stick &&
                 !(g_both_sticks_since && xr_input_button(1, XrButtonStick));
-            if (left_menu)
+            if (left_menu || left == XrControllerHpReverb)
             {
                 // [vr] overlay_vr_open_hold (Underworld's start hold): with
                 // the settings overlay closed the menu button is kept from
@@ -2519,6 +3018,21 @@ namespace trlvr
                         log("controls: menu held, but the settings overlay "
                             "is not up yet");
                 }
+            }
+            // Reverb G2, right menu button: items screen (Tab), held:
+            // recentre. (The
+            // Touch's belongs to the system.)
+            {
+                const bool down = right == XrControllerHpReverb &&
+                    xr_input_button(1, XrButtonMenu);
+                if (down && !g_complex_menu.down)
+                {
+                    static unsigned reports = 0;
+                    if (reports++ < 8)
+                        log("controls: right menu button pressed");
+                }
+                complex_update(g_complex_menu, down, now, GamePda, -1,
+                               GameRecentre);
             }
             // Right stick, control_scheme = controller (immersive): a quick
             // hold (view_switch_hold) switches the view, a click recentres, a
@@ -2622,6 +3136,7 @@ namespace trlvr
                 g_complex_stick[0] = g_complex_stick[1] = ComplexButton{};
                 g_complex_face = ComplexButton{};
                 g_complex_x = ComplexButton{};
+                g_complex_menu = ComplexButton{};
                 g_view_switch_request = false;
                 g_seat_drag = false;
                 for (int i = 0; i < kLogicalCount; ++i)
@@ -3426,6 +3941,17 @@ namespace trlvr
         return true;
     }
 
+    bool vr_input_menu_pointer_left()
+    {
+        return g_menu_pointer_hand < 0 ? config().left_handed
+                                       : g_menu_pointer_hand == 0;
+    }
+
+    float vr_input_menu_pointer_fade()
+    {
+        return g_menu_pointer_fade;
+    }
+
     bool vr_input_trigger_held(bool left)
     {
         return g_ready && g_trigger_held[left ? 0 : 1];
@@ -3537,7 +4063,9 @@ namespace trlvr
 
         void pad_motors(float low, float high)
         {
-            if (!g_xi_set || !g_pad_have)
+            if (g_pad_is_ps)
+                gyro_pad_rumble(low, high);
+            if (!g_xi_set || !g_xi_have)
                 return;
             if (low <= 0.0f && high <= 0.0f && !g_pad_rumbling)
                 return;
@@ -3554,8 +4082,7 @@ namespace trlvr
             // The game's rumble goes to the input in use (user 2026-12-08):
             // the gamepad when it was used more recently than the VR
             // controllers, else the controllers.
-            const bool to_pad = g_pad_have && g_pad_used_at &&
-                                g_pad_used_at >= g_vr_used_at;
+            const bool to_pad = vr_input_gamepad_last_used();
             {
                 static int last = -1;
                 if ((int)to_pad != last)
@@ -3592,6 +4119,17 @@ namespace trlvr
         }
     }
 
+    bool vr_input_gamepad_last_used()
+    {
+        return g_pad_have && g_pad_used_at && g_pad_used_at >= g_vr_used_at;
+    }
+
+    bool vr_input_gyro_pad_in_use()
+    {
+        return config().gyro_aim && g_pad_is_ps &&
+               vr_input_gamepad_last_used();
+    }
+
     void vr_input_game_motors(float low, float high)
     {
         const auto clamp01 = [](float v)
@@ -3623,20 +4161,45 @@ namespace trlvr
         gamepad_poll();
         // The VR controllers in use, for the rumble's choice of input.
         {
-            bool used = false;
-            for (int hand = 0; hand < 2 && !used; ++hand)
+            // Only a new, deliberate press counts: a controller resting
+            // nearby with something held or a stick off centre took over
+            // each time the gamepad's buttons were let go (user log
+            // 2026-12-24). And not while the gamepad is being used.
+            static unsigned held[2] = {};
+            const ULONGLONG now = GetTickCount64();
+            for (int hand = 0; hand < 2; ++hand)
             {
                 float sx = 0.0f, sy = 0.0f;
                 xr_input_stick(hand, &sx, &sy);
-                used = xr_input_trigger(hand) > 0.2f ||
-                       xr_input_squeeze(hand) > 0.35f ||
-                       fabsf(sx) > 0.3f || fabsf(sy) > 0.3f;
-                for (int b = 0; b < XrTouchTrigger && !used; ++b)
-                    used = xr_input_button(hand, (XrButton)b);
+                const float stick = fmaxf(fabsf(sx), fabsf(sy));
+                const auto down = [&](unsigned bit, float value)
+                {
+                    // On past 0.6, off again under 0.2.
+                    return value > (held[hand] & bit ? 0.2f : 0.6f) ? bit : 0u;
+                };
+                unsigned on = down(1u, xr_input_trigger(hand)) |
+                              down(2u, xr_input_squeeze(hand)) |
+                              down(4u, stick);
+                for (int b = 0; b < XrTouchTrigger; ++b)
+                    if (xr_input_button(hand, (XrButton)b))
+                        on |= 8u << b;
+                const unsigned fresh = on & ~held[hand];
+                held[hand] = on;
+                if (!fresh || (g_pad_used_at && now - g_pad_used_at < 1000))
+                    continue;
+                static unsigned reports = 0;
+                if (g_pad_used_at > g_vr_used_at && reports < 40)
+                {
+                    ++reports;
+                    log("controls: VR controllers in use again (%s hand, "
+                        "input 0x%X: 1 trigger, 2 grip, 4 stick, 8+ buttons)",
+                        hand == 0 ? "left" : "right", fresh);
+                }
+                g_vr_used_at = now;
             }
-            if (used)
-                g_vr_used_at = GetTickCount64();
         }
+        gyro_pad_takes_over();
+        gyro_pad_hold_from_game(overlay_open());
         // The pad's left stick click: held 1 s opens or closes the settings
         // panel; a click is the view switch below.
         const int pad_click = gamepad_left_click();
@@ -3830,6 +4393,9 @@ namespace trlvr
 
         const bool immersive_first_person =
             config().gesture_controls && camera_first_person_active();
+        timed_weapon_draw_update(config().draw_auto &&
+                                 !config().gesture_controls &&
+                                 camera_first_person_active());
         // Third-person immersive (branch started 2026-10-01): for now the
         // VR-gamepad button layout in full -- nothing taken away for
         // gestures that need the first-person hands -- plus the body
@@ -3981,6 +4547,7 @@ namespace trlvr
         }
         if (vr_hand_calibration_active())
         {
+            g_crouch_after_setup = true;
             if (menu)
                 vr_hand_calibration_cancel("menu opened");
             else
@@ -4181,6 +4748,7 @@ namespace trlvr
 
         if (tune_gear_tuning_active())
         {
+            g_crouch_after_setup = true;
             // Every game output stays released; only recentre and the two
             // triggers mean anything. Grips are ignored entirely.
             Button& recentre_button = g_game[GameRecentre];
@@ -4815,8 +5383,11 @@ namespace trlvr
 
             // Reuse the normal gameplay bindings so shipped or cached SteamVR
             // layouts work in menus without a separately bound action set.
+            const bool nav = g_nav_dir[0] || g_nav_dir[1] || g_nav_dir[2] ||
+                g_nav_dir[3] || digital(g_game[GameJump].handle);
+            const bool pointing = menu_pointer_update(nav);
             if (digital(g_game[GameJump].handle) ||
-                digital(g_game[GameFire].handle))
+                (!pointing && digital(g_game[GameFire].handle)))
                 want[VK_RETURN] = true;
             if (digital(g_game[GameDive].handle) ||
                 digital(g_game[GamePause].handle))
@@ -4857,6 +5428,13 @@ namespace trlvr
         }
         else
         {
+            menu_pointer_release();
+            // The next menu opens with the laser on; a trigger already
+            // held then is no click.
+            g_menu_pointer_paused = false;
+            g_menu_pointer_fade = 1.0f;
+            g_menu_pointer_last[0] = -1.0f;
+            g_menu_trigger_was[0] = g_menu_trigger_was[1] = true;
             g_first_person_jump_held = digital(g_game[GameJump].handle);
             analog(g_move, &x, &y);
             g_move_raw[0] = x;
@@ -5192,6 +5770,41 @@ namespace trlvr
                 else
                     g_vine_look_side = 0;
             }
+            // Holding a crate with the view locked to it, the turn stick has
+            // nothing to turn: it moves the crate sideways, as the move
+            // stick's left / right does (user report 2026-12-26). It counts
+            // from the stick's first rest, so a turn still held at the grab
+            // is not a push.
+            {
+                static bool armed = false;
+                static int side = 0;
+                float turn_x = 0.0f, turn_y = 0.0f;
+                if (!camera_first_person_push_locked())
+                {
+                    armed = false;
+                    side = 0;
+                }
+                else
+                {
+                    analog(g_look, &turn_x, &turn_y);
+                    if (fabsf(turn_x) < 0.3f)
+                    {
+                        armed = true;
+                        side = 0;
+                    }
+                    else if (armed && fabsf(turn_x) > 0.5f)
+                    {
+                        const int next = turn_x > 0.0f ? 1 : -1;
+                        if (side != next)
+                            log("controls: turn stick %s -> crate sideways",
+                                next > 0 ? "right" : "left");
+                        side = next;
+                    }
+                    if (side && !g_move_dir[0] && !g_move_dir[1] &&
+                        !g_move_dir[2] && !g_move_dir[3])
+                        g_move_dir[side > 0 ? 3 : 1] = true;
+                }
+            }
             const unsigned move_mask =
                 (g_move_dir[0] ? 1u : 0u) |
                 (g_move_dir[1] ? 2u : 0u) |
@@ -5482,7 +6095,9 @@ namespace trlvr
                 // zone and response curve.
                 if (config().invert_turn)
                     x = -x;
-                if (config().snap_turn)
+                if (camera_first_person_push_locked())
+                    g_snap_turn_armed = false; // no turn left over on release
+                else if (config().snap_turn)
                 {
                     // One step per push past 0.6, re-armed under 0.3.
                     if (g_snap_turn_armed && fabsf(x) >= 0.6f)
@@ -5568,10 +6183,23 @@ namespace trlvr
         // and she stays down after standing up, one pulse stands her up.
         {
             const float scale = tune_world_scale();
-            const float drop = scale > 0.0f ? vr_head_drop() / scale : 0.0f;
+            const float head_drop =
+                scale > 0.0f ? vr_head_drop() / scale : 0.0f;
             const bool eligible = config().physical_crouch &&
                 immersive_first_person && !menu &&
                 camera_first_person_grounded();
+            // After a setup the crouch counts from where the head was then,
+            // and from higher as soon as the head comes up.
+            if (g_crouch_after_setup && eligible)
+            {
+                g_crouch_after_setup = false;
+                g_crouch_base = fmaxf(head_drop, 0.0f);
+                if (g_crouch_base > 0.05f)
+                    log("controls: setup ended with the headset %.2f m "
+                        "down; crouch counts from there", g_crouch_base);
+            }
+            g_crouch_base = fmaxf(0.0f, fminf(g_crouch_base, head_drop));
+            const float drop = head_drop - g_crouch_base;
             const float stick = sqrtf(g_move_raw[0] * g_move_raw[0] +
                                       g_move_raw[1] * g_move_raw[1]);
             const ULONGLONG t = GetTickCount64();
@@ -5628,6 +6256,16 @@ namespace trlvr
         return g_physical_crouch;
     }
 
+    bool vr_input_two_menu_buttons()
+    {
+        // SteamVR's OpenXR looks for the G2's "menu", the Oasis driver calls
+        // it "application_menu": nothing arrives there (vrserver.txt
+        // 2026-12-26, "Invalid input type ... /input/menu"), and the right
+        // name is refused. Our OpenVR bindings use it.
+        return g_logged_kind[1] == XrControllerHpReverb &&
+               vr_backend() == VrBackendOpenVr;
+    }
+
     VrControllerStyle vr_input_controller_style()
     {
         return g_controller_style;
@@ -5652,7 +6290,10 @@ namespace trlvr
 
     bool vr_input_lock_on_key_held()
     {
-        return g_held['G'] && !binocular_view_now();
+        // The gyro pad's lock-on is the game's own (left trigger).
+        const bool pad = vr_input_gyro_pad_in_use() &&
+                         g_pad_state.Gamepad.bLeftTrigger > 40;
+        return (g_held['G'] || pad) && !binocular_view_now();
     }
 
     int vr_input_holster_visual_state(bool left)

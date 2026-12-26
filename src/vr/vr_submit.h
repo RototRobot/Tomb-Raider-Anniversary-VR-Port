@@ -50,10 +50,17 @@ namespace trlvr
     // A short message panel in front of the player for a few seconds, for
     // menu actions that cannot start (user 2026-10-06: a tester's holster
     // setup "did nothing" with no way to tell why).
+    // Saves a wide flat picture after a three second countdown (photo.h).
+    void vr_submit_take_photo();
     void vr_submit_notice(const wchar_t* title, const wchar_t* body);
     // The main hand points at another mod's ImGui menu panel: its trigger
     // is the menu's mouse button, not the game's.
     bool vr_submit_imgui_pointing();
+    // The next draw is the frame's first of a menu and the scene behind its
+    // panels is still to be blurred ([vr] menu_blur).
+    bool vr_submit_wants_menu_blur();
+    // vr_submit_clear_depth_once has run this frame.
+    bool vr_submit_depth_cleared();
 
     // The gamma ramp the game asks the device for (its brightness and
     // contrast sliders): a D3DGAMMARAMP. Windows ignores it in a window,

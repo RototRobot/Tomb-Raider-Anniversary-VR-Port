@@ -5,6 +5,7 @@
 // no launcher, no injector, nothing patched on disk.
 
 #include "../vr/hook.h"
+#include "../vr/gyro_pad.h"
 #include "../vr/tune.h"
 #include "../vr/vr_session.h"
 #include "backend.h"
@@ -193,6 +194,8 @@ BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID)
                 config().look_speed, config().look_vertical);
         }
         hook_apply_settings_overrides();
+        if (config().gyro_aim)
+            gyro_pad_patch();
         break;
     }
     case DLL_PROCESS_DETACH:

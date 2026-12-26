@@ -20,11 +20,17 @@ namespace dxvk::env {
 
   std::string getEnvVar(const char* name) {
 #ifdef _WIN32
-    std::vector<WCHAR> result;
-    result.resize(MAX_PATH + 1);
+    // TRA VR: values of 260+ characters came back empty (the Vulkan
+    // extension lists go through here); ask for the size and retry.
+    const auto wideName = str::tows(name);
+    std::vector<WCHAR> result(MAX_PATH + 1);
 
-    DWORD len = ::GetEnvironmentVariableW(str::tows(name).c_str(), result.data(), MAX_PATH);
-    if (!len || len >= MAX_PATH)
+    DWORD len = ::GetEnvironmentVariableW(wideName.c_str(), result.data(), DWORD(result.size()));
+    if (len >= result.size()) {
+      result.resize(len + 1);
+      len = ::GetEnvironmentVariableW(wideName.c_str(), result.data(), DWORD(result.size()));
+    }
+    if (!len || len >= result.size())
       return "";
     result.resize(len + 1);
 

@@ -230,7 +230,8 @@ namespace trlvr
             // The theatre and diorama surrounds are drawn from here on the
             // real device, against the game's viewport and constants; the
             // scene capture reads them back.
-            if (vr_dark_room_active() || hud_capture_scene_active())
+            if (vr_dark_room_active() || hud_capture_scene_active() ||
+                vr_submit_wants_menu_blur())
                 stereo_restore_game_state(_device);
             vr_submit_note_draw();
             {
@@ -253,6 +254,8 @@ namespace trlvr
             DWORD saved_clip_planes = 0;
             bool restore_z_enable = false;
             bool restore_z_write = false;
+            DWORD saved_z_func = D3DCMP_LESSEQUAL;
+            bool restore_z_func = false;
             bool restore_clip_planes = false;
             const bool menu_overlay = ui_interface_world_locked();
             const int hand_state_mark =
@@ -285,11 +288,28 @@ namespace trlvr
                 // preview Lara was painted in draw order -- backpack over
                 // her chest, the insides of her eyes and mouth over her
                 // face (user 2026-12-12; fine with the mod off).
+                // On the panel in the room its depth is the panel's own:
+                // there only a model held in front of it (the outfit
+                // preview Lara) writes depth; once she is drawn the menu
+                // tests against her, or it would be painted over her.
+                const bool held_model =
+                    camera_first_person_current_gpu_hand() == kMenuModelTag;
+                const bool on_panel = vr_menu_panel_up();
                 const bool menu_model = have_z_write &&
-                                        saved_z_write != FALSE;
+                    saved_z_write != FALSE && (held_model || !on_panel);
                 if (menu_model)
                     vr_submit_clear_depth_once(_device);
-                if (!menu_model && have_z_enable &&
+                if (!menu_model && on_panel && have_z_enable && have_z_write &&
+                    camera_menu_model_up() && vr_submit_depth_cleared())
+                {
+                    _device->GetRenderState(D3DRS_ZFUNC, &saved_z_func);
+                    restore_z_func = true;
+                    restore_z_enable = restore_z_write = true;
+                    _device->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+                    _device->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+                    _device->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+                }
+                else if (!menu_model && have_z_enable &&
                     saved_z_enable != D3DZB_FALSE)
                     restore_z_enable = SUCCEEDED(_device->SetRenderState(
                         D3DRS_ZENABLE, D3DZB_FALSE));
@@ -387,6 +407,8 @@ namespace trlvr
                 if (restore_clip_planes)
                     _device->SetRenderState(D3DRS_CLIPPLANEENABLE,
                                             saved_clip_planes);
+                if (restore_z_func)
+                    _device->SetRenderState(D3DRS_ZFUNC, saved_z_func);
                 if (restore_z_write)
                     _device->SetRenderState(D3DRS_ZWRITEENABLE, saved_z_write);
                 if (restore_z_enable)

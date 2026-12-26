@@ -1,5 +1,5 @@
 ================================================================
-  Tomb Raider: Anniversary  --  VR mod          VERSION 0.0.12 BETA
+  Tomb Raider: Anniversary  --  VR mod          VERSION 1.0.0
 ================================================================
 
 Please report anything that goes wrong (see REPORTING PROBLEMS at the end)
@@ -17,9 +17,9 @@ The original game files are not modified. The mod adds files beside tra.exe,
 and its launcher writes a separate patched copy named tra_vr.exe.
 
 
-THIS BETA
----------
-This is the first release of the Anniversary port of the Tomb Raider:
+THIS RELEASE
+------------
+This is the first full release of the Anniversary port of the Tomb Raider:
 Legend VR mod. Everything from the Legend mod comes across -- stereo 3D,
 head tracking, the third-person cameras (classic, shoulder, board), god
 mode, theatre mode, body physics, the settings panel, first person with
@@ -39,9 +39,13 @@ your own hands -- plus, new in Anniversary:
   * Arms that reach: her arms lengthen at the shoulder and elbow, not the
     wrist, and turning your hand twists her forearm.
   * On a ladder, stick left / right jumps off to Lara's left / right.
+  * Main menu and pause menu as VR panels you point at.
+  * Gyro aiming with a DualShock 4 or DualSense, if you play on a pad.
+  * Wide flat photos: settings panel > System > Take a photo.
   * And one easter egg for gunslingers.
 
-It is a beta: please report anything that goes wrong.
+UPDATING FROM A BETA: copy all the files again, not only d3d9.dll. Your
+travr.ini settings are kept.
 
 
 ------------------------------------------------------------
@@ -121,11 +125,11 @@ the game. Settings are read at start-up: quit the game, edit, start again.
 ------------------------------------------------------------
 4. MODES -- THIRD PERSON BY DEFAULT, FIRST PERSON OPTIONAL
 ------------------------------------------------------------
-A fresh install plays in THIRD PERSON with the "controller" control scheme
-(the sticks do the camera work, see VR CONTROLLERS below), hands on your
-controllers, and the radial gear menu (hold the left stick in, push towards
-an item). Hold the right stick for 0.4 s to step through the camera styles
--- classic, shoulder, board -- and first person. For the game's plain button
+A fresh install plays in THIRD PERSON with the "interaction" control scheme
+(see VR CONTROLLERS below), hands on your controllers, and the radial gear
+menu (click the left stick in and push towards an item). Hold the right stick
+in for 0.4 s to step through the camera styles -- classic, shoulder, board --
+and first person. For the game's plain button
 layout instead, set hands_on_controllers = 0 and gesture_controls = 0.
 
 FIRST PERSON (recommended for testers once you are settled):
@@ -145,14 +149,14 @@ You then see through Lara's eyes with your own tracked hands:
     as a model while you carry any. Bring a medipack to your mouth to use
     it.
   * Climbing: grip a ladder rung or a ledge and pull yourself along it (see
-    THIS BETA above); grip poles and swing bars with your hands. One-hand
+    THIS RELEASE above); grip poles and swing bars with your hands. One-hand
     catches: grab the hold (or set auto_secure_catch = bars or all to have
     them secured for you).
   * Levers and buttons: grab a lever's handle and pull, or push a wall
     button with your finger.
   * Crouch for real to crouch. Jumping off a pole goes where you look.
-  * Hand Calibration and VR Holster Setup: settings panel > Controls, the
-    buttons at the top.
+  * Hand Calibration and VR Holster Setup: the buttons at the top
+    of the settings panel.
       Holster setup places the pistol holsters, the grapple and the
       medipack pouch where they suit your body.
       Hand calibration, step 1: Lara's hands are held out in front of you.
@@ -196,6 +200,9 @@ VR CONTROLLERS (default "interaction" scheme)
                                (Oculus Touch: the left menu button)
     Both sticks held in        settings panel
                                (Oculus Touch: hold the left menu button)
+    Reverb G2 menu buttons     left: pause, hold: settings panel; right: items
+                               screen, hold: recentre (needs the Oasis driver
+                               and vr_runtime = openvr)
     Right stick                turn
     Right stick click          switch weapons
     Right stick long press     switch view: classic, shoulder, board, first
@@ -209,8 +216,9 @@ VR CONTROLLERS (default "interaction" scheme)
     X                          accurate aim
     Y                          board view: hold to flick Lara over
 
-Anniversary has no grenades, flares, binoculars, personal light or PDA, so
-the buttons the Legend layout gives those do nothing here.
+Anniversary has no grenades, flares, binoculars or personal light, so the
+buttons the Legend layout gives those do nothing here. Where a layout says
+PDA, it opens the items screen.
 
 First person replaces the grips, X and Y with hand gestures (see above).
 
@@ -268,12 +276,23 @@ are added on start-up; values you chose are never replaced.
         first_person, first_person_tracked_hands
         first_person_body       full / hands
         third_person_mode       classic / shoulder / board / all
+        start_view              first / classic / shoulder / board
         comfort_vignette        off / jumps / full (darkens the view edge)
         physical_crouch         crouch for real to crouch
         auto_secure_catch       off / bars / all: one-hand catches secure
                                 themselves on swing bars, or everywhere
         first_person_no_spread  shots go exactly where the gun points
         ui_scale, hud_scale     sizes of menus and HUD
+        ambient_occlusion       soft shading in corners, 0 (off) to 1
+        picture_saturation, picture_vibrance, picture_temperature,
+        picture_tint, picture_fake_hdr, picture_lut   colour
+        photo_fov               width of System > Take a photo (saved in the
+                                photos folder next to the game)
+        menu_pointer            point at the menus, the trigger clicks
+        menu_distance, menu_turn   where the menu panel hangs
+        menu_style, menu_opacity, menu_blur   its look
+        menu_lara_distance, menu_lara_side, menu_lara_up   where Lara
+                                stands on the main menu
         hud_follow_degrees      the HUD stays put until you look this far
                                 away (0 = use hud_follow)
         hud_lock_height, hud_height_degrees   the HUD at a fixed height
@@ -297,9 +316,15 @@ are added on start-up; values you chose are never replaced.
         ladder_climb, ledge_climb    physics / stroke
         first_person_arm_stretch     1 (off) to 2; 1.5 by default
         left_handed             swap the main hand
+        mirror_controls         swap sticks and buttons between hands
+        gyro_aim                aim by turning a PlayStation pad (restart)
+        weapon_draw             auto / hold (guns, with gestures off)
         pistol_mode             akimbo / single
         aim_mode                hand / hands / hands_head
         turn_mode               smooth / snap  (snap_turn_degrees)
+        invert_turn             reverse the turn stick
+        push_faces_object, face_ledges   first person: the view faces a
+                                crate she holds / a ledge she catches
         hand_collision          hands stop at walls and floors
         gear_menu               cross / radial (third person)
 
@@ -314,8 +339,8 @@ KNOWN LIMITATIONS
   * The game's Fullscreen Effects and Depth of Field are forced off, so its
     own underwater colouring is missing (underwater_tint adds a simple one).
   * Graphics options can only be changed in the Setup dialog (or with the
-    travr.ini settings above): during a level the in-game Display menu is
-    the VR Settings menu instead.
+    travr.ini settings above) or from the main menu: during a level the
+    game's Display entries are locked.
   * Cinematics play in third person on a world-locked view; with
     cutscene_mode = theatre they play in a theatre window instead.
   * Some original wet-rock "sheen" decals flicker by view angle -- the flat
@@ -347,3 +372,4 @@ folder; GOG: rename d3d9.dll.gog-dxwrapper back to d3d9.dll.
     travr_actions.json   bindings_*.json
     travr.ini   travr.log*   travr_crash.dmp*   tra_vr.exe
     travr_launcher.log   tra_vr_d3d9.log
+    the folders travr_models and travr_luts (and photos, if you want)

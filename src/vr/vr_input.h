@@ -29,6 +29,10 @@ namespace trlvr
     // The game's lock-on key (G) is being held down this frame (whatever
     // button the control scheme puts it on; not the binocular zoom).
     bool vr_input_lock_on_key_held();
+    // The gamepad was used after the VR controllers.
+    bool vr_input_gamepad_last_used();
+    // The PlayStation pad read for its gyro is what is being played with.
+    bool vr_input_gyro_pad_in_use();
     // The UI screen on top of the menu stack as of the last input update,
     // -1 in gameplay (pause root 1, its settings page 2, load game 3).
     short vr_input_top_screen_id();
@@ -42,6 +46,8 @@ namespace trlvr
     // Cumulative right-stick yaw for first-person. The camera owns this angle
     // directly so Lara's movement and jump steering cannot turn the view.
     float vr_input_first_person_turn();
+    // Reverb G2: the right controller has a menu button for the game too.
+    bool vr_input_two_menu_buttons();
 
     // Latched gameplay movement intent in headset-local coordinates. Matches
     // the W/A/S/D keys sent to retail movement, including diagonals.
@@ -98,6 +104,10 @@ namespace trlvr
     void vr_input_menu_back_pulse();
     // The physical trigger of one controller, as last sampled in gameplay.
     bool vr_input_trigger_held(bool left);
+    // The hand whose laser points at the game's menus, and how visible that
+    // laser is (0..1; it fades while the stick or a button is used).
+    bool vr_input_menu_pointer_left();
+    float vr_input_menu_pointer_fade();
     // Pouch item 0 = grenade/flare (belt), 1 = medipack (chest): its body
     // position (metres: right, up, forward) and the hand holding it (-1).
     bool vr_input_pouch_item(int item, float body[3], int* held_hand);
